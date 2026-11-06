@@ -1,0 +1,22 @@
+# EKS에 맞춘 덮어쓰기. kube-prometheus-stack-values.yaml 뒤에 -f로 붙인다(infra/eks/up.sh).
+# 수집기가 읽는 것은 kubelet cAdvisor와 llama-server ServiceMonitor뿐이라, kind 덮어쓰기와 같은 수집 대상과 규칙을 끈다.
+# EKS 컨트롤 플레인(컨트롤러 매니저·스케줄러·etcd)은 AWS가 관리해 어차피 수집할 수 없다.
+# 서비스는 ClusterIP 그대로 두고, infra/eks/measure.sh가 port-forward로 연다(NodePort를 퍼블릭 서브넷 노드에 열지 않는다).
+defaultRules:
+  create: false
+kubeApiServer:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+coreDns:
+  enabled: false
+kubeStateMetrics:
+  enabled: false
+nodeExporter:
+  enabled: false

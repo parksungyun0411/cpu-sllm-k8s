@@ -1,5 +1,6 @@
-# 측정용 EKS 클러스터. 실습이 끝나면 infra/teardown.sh로 그날 지운다.
-# 생성: eksctl create cluster -f infra/eksctl/cluster.yaml
+# 측정용 EKS 클러스터. 측정이 끝나면 그날 make eks-down(infra/teardown.sh)으로 지운다.
+# 생성: make eks-up (infra/eks/up.sh가 eksctl create cluster -f infra/eksctl/cluster.yaml을 부른다)
+# 리전·이름·버전·노드 타입·maxSize는 infra/eks/common.sh가 이 파일에서 읽는다.
 apiVersion: eksctl.io/v1alpha5
 kind: ClusterConfig
 
@@ -17,6 +18,10 @@ vpc:
 
 iam:
   withOIDC: true
+
+# infra/iam/setup-github-oidc.sh가 EKS 접근 항목(access entry)으로 배포 역할을 등록한다. API 인증 모드가 필요하다.
+accessConfig:
+  authenticationMode: API_AND_CONFIG_MAP
 
 addons:
   - name: vpc-cni

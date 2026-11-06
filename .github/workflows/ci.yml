@@ -54,7 +54,7 @@ jobs:
         with:
           dockerfile: Dockerfile
       - name: shellcheck
-        run: shellcheck scripts/*.sh infra/*.sh infra/iam/*.sh infra/kind/*.sh
+        run: shellcheck -x scripts/*.sh infra/*.sh infra/eks/*.sh infra/iam/*.sh infra/kind/*.sh
       - name: actionlint
         run: |
           bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
