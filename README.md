@@ -10,7 +10,7 @@ GPU가 없는 쿠버네티스 노드에서 4bit 양자화 소형 LLM을 llama.cp
 
 > **측정은 EKS가 아니라 로컬 kind 클러스터에서 했습니다.** Apple M4 MacBook Air의 colima VM(8 vCPU, 8GiB) 위 kind 단일 노드에서 같은 Dockerfile·차트·실험 스크립트로 격자 실험(Guaranteed·Burstable)과 HPA 계단 부하 실험을 실행했고, 결과는 [평가](#평가)에 있습니다. EKS 경로(eksctl 클러스터, ECR 푸시, IAM·OIDC 스크립트, 배포 워크플로)는 실행 순서와 비용표, 오프라인 점검, kind 리허설까지 마쳤고 EKS 실측은 하지 않았습니다. 실행 순서는 [docs/eks.md](docs/eks.md)에 있습니다.
 
-CPU 추론은 GPU 서빙과 쿠버네티스 설정이 맞물리는 방식이 다릅니다. 추론이 CPU에 묶여 있으므로 HPA의 기본 지표인 CPU 사용률이 실제 부하를 따라가는지 확인할 수 있고, CPU limit을 스레드 수보다 낮게 주면 CFS 쿼터를 소진한 스레드가 주기 끝까지 멈추기 때문에 requests·limits 설정이 처리량 차이로 드러납니다. 모델 적재에도 시간이 걸려 startup·readiness 프로브와 롤링 업데이트 설정이 실제 동작에 영향을 줍니다. 이 세 가지를 같은 이미지와 같은 부하 조건에서 수치로 비교하는 것이 목표입니다.
+CPU 추론은 GPU 서빙과 쿠버네티스 설정이 맞물리는 방식이 다릅니다. 추론이 CPU에 묶여 있으므로 HPA의 기본 지표인 CPU 사용률이 실제 부하를 따라가는지 확인할 수 있고, CPU limit을 스레드 수보다 낮게 주면 CFS 쿼터를 소진한 스레드가 주기 끝까지 멈추기 때문에 requests·limits 설정이 처리량 차이로 드러납니다. HPA의 반응과 requests·limits 설정, 이 두 가지를 같은 이미지에서 수치로 확인하는 것이 목표입니다. 모델 적재에도 시간이 걸려 startup·readiness 프로브와 롤링 업데이트도 설정했지만, 설정별 차이는 비교하지 않았습니다.
 
 ## 구현 범위
 
