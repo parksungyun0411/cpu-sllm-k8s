@@ -4,7 +4,7 @@
 
 GPU가 없는 쿠버네티스 노드에서 4bit 양자화 소형 LLM을 llama.cpp 서버로 서빙하고, CPU limit·스레드 수·CFS 스로틀링이 생성 처리량을 얼마나 줄이는지, HPA가 계단식 부하에 어떻게 반응하는지 측정하기 위한 프로젝트입니다.
 
-> **측정은 EKS가 아니라 로컬 kind 클러스터에서 했습니다.** Apple M4 MacBook Air의 colima VM(8 vCPU, 8GiB) 위 kind 단일 노드에서 같은 Dockerfile·차트·실험 스크립트로 격자 실험(Guaranteed·Burstable)과 HPA 계단 부하 실험을 실행했고, 결과는 [평가](#평가)에 있습니다. EKS 경로(eksctl 클러스터, ECR 푸시, IAM·OIDC 스크립트, 배포 워크플로)는 실행 준비(오프라인 점검과 kind 리허설 통과)까지 했고 EKS에서는 아직 실행하지 않았습니다. 실행 순서는 [EKS 측정](#eks-측정-실행-준비-eks-실행-전)에 있습니다.
+> **측정은 EKS가 아니라 로컬 kind 클러스터에서 했습니다.** Apple M4 MacBook Air의 colima VM(8 vCPU, 8GiB) 위 kind 단일 노드에서 같은 Dockerfile·차트·실험 스크립트로 격자 실험(Guaranteed·Burstable)과 HPA 계단 부하 실험을 실행했고, 결과는 [평가](#평가)에 있습니다. EKS 경로(eksctl 클러스터, ECR 푸시, IAM·OIDC 스크립트, 배포 워크플로)는 실행 순서와 비용표, 오프라인 점검, kind 리허설까지 마쳤고 EKS 실측은 하지 않았습니다. 실행 순서는 [EKS 측정](#eks-측정-실행-준비까지-실측-안-함)에 있습니다.
 
 CPU 추론은 GPU 서빙과 쿠버네티스 설정이 맞물리는 방식이 다릅니다. 추론이 CPU에 묶여 있으므로 HPA의 기본 지표인 CPU 사용률이 실제 부하를 따라가는지 확인할 수 있고, CPU limit을 스레드 수보다 낮게 주면 CFS 쿼터를 소진한 스레드가 주기 끝까지 멈추기 때문에 requests·limits 설정이 처리량 차이로 드러납니다. 모델 적재에도 시간이 걸려 startup·readiness 프로브와 롤링 업데이트 설정이 실제 동작에 영향을 줍니다. 이 세 가지를 같은 이미지와 같은 부하 조건에서 수치로 비교하는 것이 목표입니다.
 
@@ -13,7 +13,7 @@ CPU 추론은 GPU 서빙과 쿠버네티스 설정이 맞물리는 방식이 다
 - 멀티스테이지 Dockerfile: 1단계에서 GGUF 모델을 Hugging Face 고정 커밋에서 받아 sha256을 검증하고, 2단계에서 llama.cpp 공식 CPU 서버 이미지(digest 고정)에 넣어 외부 네트워크 없이 기동되는 이미지 구성
 - Helm 차트 `charts/llama-server`: Deployment, Service, ConfigMap(`LLAMA_ARG_*`), requests·limits, 모델 적재 시간을 고려한 startup·readiness·liveness 프로브, `autoscaling/v2` HPA, 선택형 ServiceMonitor
 - eksctl 클러스터 설정(관리형 노드 그룹 1개, NAT 게이트웨이 없음, metrics-server 애드온)과 정리 스크립트, 서울 리전 단가를 적은 과금 메모(2026-11-06 확인)
-- EKS 실행 순서 `make eks-preflight` → `eks-up` → `eks-measure` → `eks-down`(`Makefile`, `infra/eks/`): 사전 점검, 켜진 시간 기록과 경고, kind와 같은 다섯 실행, 삭제 뒤 남은 과금 자원 확인. 2026-11-06에 AI 도구(Claude)로 보완했고 EKS 실행 전입니다
+- EKS 실행 순서 `make eks-preflight` → `eks-up` → `eks-measure` → `eks-down`(`Makefile`, `infra/eks/`): 사전 점검, 켜진 시간 기록과 경고, kind와 같은 다섯 실행, 삭제 뒤 남은 과금 자원 확인. 2026-11-06에 AI 도구(Claude)로 보완했고 EKS에서는 실행하지 않았습니다
 - GitHub OIDC 역할·ECR 저장소·EKS 접근 항목 생성 스크립트(계정 ID는 실행 시 조회, 저장소에 기록하지 않음)
 - GitHub Actions: push마다 도는 CI(pytest, ruff, `helm lint`, `helm template | kubeconform`, hadolint, shellcheck, actionlint, `k6 inspect`)와 수동 실행 전용 배포 워크플로(빌드 → ECR 푸시 → Helm 배포)
 - k6 부하 스크립트: 격자 실험용 고정 동시성(`constant.js`), HPA 실험용 계단식 도착률(`stepped.js`)
@@ -43,7 +43,7 @@ CPU 추론은 GPU 서빙과 쿠버네티스 설정이 맞물리는 방식이 다
 |---|---|
 | 추론 런타임 | ![llama.cpp](https://img.shields.io/badge/llama.cpp-server-5B6770) ![GGUF](https://img.shields.io/badge/GGUF-Q4__K__M-5B6770) |
 | 컨테이너·오케스트레이션 | ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white) ![Kubernetes](https://img.shields.io/badge/Kubernetes-326CE5?logo=kubernetes&logoColor=white) ![Helm](https://img.shields.io/badge/Helm-0F1689?logo=helm&logoColor=white) ![kind](https://img.shields.io/badge/kind-0.33.0-326CE5?logo=kubernetes&logoColor=white) ![colima](https://img.shields.io/badge/colima-0.10.3-5B6770) |
-| 클라우드(실행 준비, EKS 실행 전) | ![Amazon EKS](https://img.shields.io/badge/Amazon_EKS-FF9900?logo=amazoneks&logoColor=white) ![Amazon ECR](https://img.shields.io/badge/Amazon_ECR-FF9900?logo=amazonaws&logoColor=white) ![eksctl](https://img.shields.io/badge/eksctl-5B6770) |
+| 클라우드(실행 준비까지, EKS 실측 안 함) | ![Amazon EKS](https://img.shields.io/badge/Amazon_EKS-FF9900?logo=amazoneks&logoColor=white) ![Amazon ECR](https://img.shields.io/badge/Amazon_ECR-FF9900?logo=amazonaws&logoColor=white) ![eksctl](https://img.shields.io/badge/eksctl-5B6770) |
 | CI/CD | ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?logo=githubactions&logoColor=white) |
 | 부하·관측 | ![k6](https://img.shields.io/badge/k6-7D64FF?logo=k6&logoColor=white) ![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?logo=prometheus&logoColor=white) |
 | 분석·리포트 | ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white) ![pandas](https://img.shields.io/badge/pandas-150458?logo=pandas&logoColor=white) ![Matplotlib](https://img.shields.io/badge/Matplotlib-11557C) |
@@ -97,9 +97,9 @@ colima stop
 
 `experiments/values-kind.yaml`이 차트 기본값에서 바꾸는 것은 네 가지입니다. 이미지를 `kind load`로 넣으므로 `pullPolicy: Never`, 노드 메모리가 8GiB라 3Gi 요청 파드는 2개까지만 스케줄되므로 메모리 요청·제한을 2Gi로, 4코어 파드 둘이 한 노드에 함께 뜰 수 없어 롤링 업데이트를 `maxSurge: 0`, `maxUnavailable: 1`로, 2코어 파드 4개(8코어)는 시스템 파드 요청을 뺀 노드에 들어가지 않아 HPA `maxReplicas`를 4에서 3으로 줄였습니다. `maxReplicas`를 4로 두면 네 번째 파드는 Pending으로 남고, 곡선은 그 지점에서 노드 크기에 막힙니다.
 
-### EKS 측정 (실행 준비, EKS 실행 전)
+### EKS 측정 (실행 준비까지, 실측 안 함)
 
-이 경로는 아직 EKS에서 한 번도 실행하지 않았습니다. 2026-11-06에 AI 도구(Claude)로 `make` 실행 순서, 사전 점검, 켜짐 시간 기록과 경고, 삭제 뒤 남은 자원 확인을 보완했고, AWS 없이 할 수 있는 점검([실행 전에 한 점검](#실행-전에-한-점검-2026-11-06))과 [kind 리허설](#kind-리허설-2026-11-06)을 마쳤습니다. 아래 [평가](#평가)의 수치는 모두 kind에서 낸 것이며 EKS 값은 없습니다.
+이 경로는 EKS에서 한 번도 실행하지 않았습니다. 2026-11-06에 AI 도구(Claude)로 `make` 실행 순서, 사전 점검, 켜짐 시간 기록과 경고, 삭제 뒤 남은 자원 확인을 보완했고, AWS 없이 할 수 있는 점검([실행 전에 한 점검](#실행-전에-한-점검-2026-11-06))과 [kind 리허설](#kind-리허설-2026-11-06)을 마쳤습니다. 아래 [평가](#평가)의 수치는 모두 kind에서 낸 것이며 EKS 값은 없습니다.
 
 필요한 것은 AWS 계정과 관리자 자격 증명, aws CLI v2, eksctl, kubectl, helm, k6, uv, 이 저장소의 관리자 권한이 있는 gh 로그인, 알림이 걸린 AWS Budgets 예산입니다. 단가와 예상 비용(켜져 있는 동안 시간당 약 $0.92)은 [infra/COST.md](infra/COST.md)에 있습니다.
 
@@ -321,7 +321,7 @@ cpu-sllm-k8s/
 ├── experiments/            실험별 values 덮어쓰기
 ├── infra/
 │   ├── kind/               로컬 측정용 kind 클러스터 설정과 셋업 스크립트
-│   ├── eks/                EKS 사전 점검·생성·측정·켜짐 감시·남은 자원 확인(EKS 실행 전)
+│   ├── eks/                EKS 사전 점검·생성·측정·켜짐 감시·남은 자원 확인(EKS 미실행)
 │   ├── eksctl/             EKS 클러스터 설정(미실행)
 │   ├── iam/                GitHub OIDC 역할·ECR·접근 항목 생성
 │   ├── monitoring/         kube-prometheus-stack 값(공통, kind·EKS 덧붙이기)
