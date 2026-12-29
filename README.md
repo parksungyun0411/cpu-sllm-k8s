@@ -2,9 +2,13 @@
 
 [![CI](https://github.com/parksungyun0411/cpu-sllm-k8s/actions/workflows/ci.yml/badge.svg)](https://github.com/parksungyun0411/cpu-sllm-k8s/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white) ![Kubernetes](https://img.shields.io/badge/kubernetes-1.37%20%28kind%29-326CE5?logo=kubernetes&logoColor=white) [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-GPU가 없는 쿠버네티스 노드에서 4bit 양자화 소형 LLM을 llama.cpp 서버로 서빙하고, CPU limit·스레드 수·CFS 스로틀링이 생성 처리량을 얼마나 줄이는지, HPA가 계단식 부하에 어떻게 반응하는지 측정하기 위한 프로젝트입니다.
+GPU가 없는 쿠버네티스 노드에서 4bit 양자화 소형 LLM을 llama.cpp 서버로 서빙하고, CPU limit·스레드 수·CFS 스로틀링이 생성 처리량을 얼마나 줄이는지, HPA가 계단식 부하에 어떻게 반응하는지 로컬 kind 클러스터에서 측정한 프로젝트입니다.
 
-> **측정은 EKS가 아니라 로컬 kind 클러스터에서 했습니다.** Apple M4 MacBook Air의 colima VM(8 vCPU, 8GiB) 위 kind 단일 노드에서 같은 Dockerfile·차트·실험 스크립트로 격자 실험(Guaranteed·Burstable)과 HPA 계단 부하 실험을 실행했고, 결과는 [평가](#평가)에 있습니다. EKS 경로(eksctl 클러스터, ECR 푸시, IAM·OIDC 스크립트, 배포 워크플로)는 실행 순서와 비용표, 오프라인 점검, kind 리허설까지 마쳤고 EKS 실측은 하지 않았습니다. 실행 순서는 [EKS 측정](#eks-측정-실행-준비까지-실측-안-함)에 있습니다.
+- CPU limit을 1로 둔 채 스레드를 1개에서 8개로 늘리자 생성 처리량이 28.16에서 7.10 tokens/s로 떨어졌고, CFS 스로틀 비율은 0.219에서 0.999로 올랐습니다(Guaranteed. Burstable은 27.19 → 7.23 tokens/s).
+- 분당 6~24요청 계단에서는 파드 CPU가 평균 0.84코어 이하에 머물러 HPA(목표 70%, requests 2코어)가 레플리카를 늘리지 않았습니다.
+- 분당 20~80요청으로 올린 실행에서는 레플리카가 1개에서 3개로 늘었고, HPA가 목표를 바꾼 뒤 새 파드가 Ready가 되기까지 5초와 15초가 걸렸습니다. 3개가 모두 떠 있던 분당 80 계단에서는 완료가 분당 55.5요청, 처리량이 50.74 tokens/s에 그쳤습니다.
+
+> **측정은 EKS가 아니라 로컬 kind 클러스터에서 했습니다.** Apple M4 MacBook Air의 colima VM(8 vCPU, 8GiB) 위 kind 단일 노드에서 같은 Dockerfile·차트·실험 스크립트로 격자 실험(Guaranteed·Burstable)과 HPA 계단 부하 실험을 실행했고, 결과는 [평가](#평가)에 있습니다. EKS 경로(eksctl 클러스터, ECR 푸시, IAM·OIDC 스크립트, 배포 워크플로)는 실행 순서와 비용표, 오프라인 점검, kind 리허설까지 마쳤고 EKS 실측은 하지 않았습니다. 실행 순서는 [docs/eks.md](docs/eks.md)에 있습니다.
 
 CPU 추론은 GPU 서빙과 쿠버네티스 설정이 맞물리는 방식이 다릅니다. 추론이 CPU에 묶여 있으므로 HPA의 기본 지표인 CPU 사용률이 실제 부하를 따라가는지 확인할 수 있고, CPU limit을 스레드 수보다 낮게 주면 CFS 쿼터를 소진한 스레드가 주기 끝까지 멈추기 때문에 requests·limits 설정이 처리량 차이로 드러납니다. 모델 적재에도 시간이 걸려 startup·readiness 프로브와 롤링 업데이트 설정이 실제 동작에 영향을 줍니다. 이 세 가지를 같은 이미지와 같은 부하 조건에서 수치로 비교하는 것이 목표입니다.
 
@@ -99,80 +103,7 @@ colima stop
 
 ### EKS 측정 (실행 준비까지, 실측 안 함)
 
-이 경로는 EKS에서 한 번도 실행하지 않았습니다. 2026-11-06에 AI 도구(Claude)로 `make` 실행 순서, 사전 점검, 켜짐 시간 기록과 경고, 삭제 뒤 남은 자원 확인을 보완했고, AWS 없이 할 수 있는 점검([실행 전에 한 점검](#실행-전에-한-점검-2026-11-06))과 [kind 리허설](#kind-리허설-2026-11-06)을 마쳤습니다. 아래 [평가](#평가)의 수치는 모두 kind에서 낸 것이며 EKS 값은 없습니다.
-
-필요한 것은 AWS 계정과 관리자 자격 증명, aws CLI v2, eksctl, kubectl, helm, k6, uv, 이 저장소의 관리자 권한이 있는 gh 로그인, 알림이 걸린 AWS Budgets 예산입니다. 단가와 예상 비용(켜져 있는 동안 시간당 약 $0.92)은 [infra/COST.md](infra/COST.md)에 있습니다.
-
-```bash
-make eks-preflight   # 확인만 한다(AWS에는 읽기 호출만). [실패]가 있으면 멈춘다
-make eks-up          # 과금 시작. 클러스터 → OIDC 역할·ECR·접근 항목 → Prometheus → deploy.yml로 이미지 빌드·ECR 푸시
-make eks-measure     # kind와 같은 다섯 실행 → reports/eks-<실험>-<UTC 시각>/
-make eks-down        # 같은 날. 클러스터 삭제 → 남은 과금 자원 확인
-make eks-down-all    # 다음 측정 계획이 없을 때. ECR 저장소와 배포 역할까지 삭제
-```
-
-| 단계 | 하는 일 |
-|---|---|
-| `eks-preflight` | CLI와 버전(kubectl과 서버의 마이너 버전 차이는 경고만), 자격 증명, 리전 사용 가능 여부, `c7i.2xlarge`를 제공하는 영역 2개 이상, 온디맨드 표준 vCPU 한도(L-1216C47A)에서 사용 중인 vCPU를 뺀 값이 16 이상, EKS 1.35가 표준 지원인지, metrics-server 애드온, 알림이 걸린 예산, gh 계정의 저장소 관리자 권한과 main의 `deploy.yml`, 로컬 포트 8080·19090, `eksctl create cluster --dry-run`. 하나라도 실패하면 0이 아닌 값으로 끝나고 `eks-up`도 멈춥니다 |
-| `eks-up` | `eksctl create cluster`(명령 전에 시각을 남기고 켜짐 감시를 켬), 전용 kubeconfig `.eks/kubeconfig`(컨텍스트 `eks-cpu-sllm`), `infra/iam/setup-github-oidc.sh`, kind와 같은 kube-prometheus-stack 92.3.1(공통 값 + `kube-prometheus-stack-values-eks.yaml`), GitHub secret·variable 등록 → `gh workflow run deploy.yml` → 실행 완료와 ECR 이미지 확인. 다시 돌리면 이미 있는 클러스터·역할·이미지는 건너뜁니다 |
-| `eks-measure` | 격자 Guaranteed, 격자 Burstable, HPA 기본 계단, 격자 4칸 재실행, HPA 높인 계단(`STEPS=20,40,60,80`)을 kind와 같은 순서·입력으로 돌리고, 실행마다 `REPORT.md`와 `host-power.txt`를 만듭니다. `EXPERIMENTS="hpa hpa-steps20" make eks-measure`처럼 일부만 돌릴 수 있습니다 |
-| `eks-down` | 자격 증명 확인 → 임시 kubeconfig로 Helm 릴리스·LoadBalancer 서비스·PVC 정리 → `eksctl delete cluster --wait` → 남은 자원 확인 |
-| `eks-status`, `eks-leftovers` | 켜진 시간과 노드 그룹 상태 / 남은 자원만 다시 확인 |
-| `eks-offline-check` | AWS 없이 하는 정적 검사(아래) |
-
-켜 둔 채 잊지 않게 둔 장치:
-
-- 켜진 시각은 AWS의 클러스터 생성 시각(`createdAt`)을 `.eks/state.env`에 남기고, 모든 `make eks-*`가 켜진 시간을 출력합니다. 4시간(`WARN_HOURS`)이 지나면 경고 문구와 터미널 벨을 냅니다.
-- `eks-up`이 백그라운드 감시(`infra/eks/watchdog.sh`)를 띄워, 4시간이 지나면 30분마다 macOS 알림을 띄웁니다. 측정 도중일 수 있어 클러스터를 자동으로 지우지는 않습니다. 맥을 재부팅하면 감시도 끝나므로 `make eks-status`로 확인합니다.
-- `eks-down`은 끝에 남은 자원을 확인합니다. EKS 클러스터·노드 그룹, 태그로 찾은 EC2 인스턴스와 EBS 볼륨, eksctl VPC와 그 안의 로드밸런서(ELBv2·Classic)·ENI·NAT 게이트웨이, `eksctl-cpu-sllm-*` CloudFormation 스택, `/aws/eks/cpu-sllm` 로그 그룹 중 하나라도 남으면 0이 아닌 값으로 끝납니다. 리전 전체의 연결 안 된 EBS 볼륨·Elastic IP, ECR 이미지 수와 크기, 배포 역할은 참고로 출력합니다.
-
-kind 측정과 다른 점:
-
-| 항목 | kind | EKS |
-|---|---|---|
-| 노드 | Apple M4(arm64) 위 VM 노드 1개(8 vCPU) | x86 `c7i.2xlarge`(8 vCPU, 16GiB) 2대 |
-| 차트 덧붙이기 | `experiments/values-kind.yaml`(메모리 2Gi, `maxSurge: 0`, `maxReplicas: 3`, `pullPolicy: Never`) | 없음. 차트 기본값(메모리 3Gi, `maxSurge: 1`, `maxReplicas: 4`), 이미지는 ECR에서 받음 |
-| Prometheus 접근 | NodePort를 `localhost:9090`으로 연결 | ClusterIP를 `localhost:19090`으로 port-forward(끊기면 다시 붙음) |
-| 격자 부하 경로 | 같은 맥의 k6 → port-forward → 파드 | 맥의 k6 → 인터넷 → EKS API 서버를 거치는 port-forward → 파드. 왕복 지연이 p95에 더해집니다 |
-| HPA 부하 경로 | 클러스터 안 k6 파드 → Service | 같음 |
-| 실행 조건 기록 | kind·colima 버전 | 노드별 인스턴스 타입·영역·OS 이미지·kubelet, 측정 파드의 CPU 모델과 SIMD 플래그(`scripts/run_conditions.sh`). ECR 주소의 계정 ID는 리포트에 넣기 전에 `<account-id>`로 바꾸고, 남아 있으면 멈춥니다 |
-| 스케일아웃 | 이미지가 노드에 이미 있음 | 처음 파드가 뜨는 노드는 ECR에서 이미지를 받는 시간이 들어갑니다 |
-
-#### 실행 전에 한 점검 (2026-11-06)
-
-AWS에는 아무 요청도 보내지 않았습니다.
-
-- `make eks-offline-check`: shellcheck 0.11.0(모든 셸 스크립트), actionlint 1.7.12(`ci.yml`, `deploy.yml`), `eksctl utils schema`로 `cluster.yaml` 스키마 검사, `helm lint`, EKS에서 쓰는 값(배포 기본값, 격자 양 끝 칸, HPA)과 kube-prometheus-stack 92.3.1(공통 값 + EKS 값)의 `helm template | kubeconform`(Kubernetes 1.35.0). 모두 통과했습니다.
-- AWS CLI와 eksctl 명령: 실제 AWS로 나가는 연결을 막고 로컬 모의 API(moto 5.1.4. EKS 버전·애드온·접근 항목·vCPU 한도 응답은 직접 만든 가짜 값)에 `eksctl create cluster --dry-run`, `make eks-preflight`, `infra/iam/setup-github-oidc.sh`, `make eks-leftovers`(남은 자원을 일부러 만들어 두고 찾는지 확인), `make eks-status`, `infra/teardown.sh`(자격 증명 없음, 클러스터 없음, `--all`)를 돌려 명령 형식과 분기를 확인했습니다. 가짜 값은 실제 지원 여부를 증명하지 않으므로 버전·한도·영역은 `make eks-preflight`가 실제 계정에서 다시 확인합니다. 이 모의 환경은 저장소에 넣지 않았습니다.
-- `deploy.yml`이 쓰는 액션 태그(`aws-actions/configure-aws-credentials@v6`, `aws-actions/amazon-ecr-login@v2`, `docker/setup-buildx-action@v4`, `docker/build-push-action@v7`, `azure/setup-helm@v5`)가 있는지, 쓰는 입력·출력 이름이 각 태그의 `action.yml`에 있는지 GitHub API로 확인했습니다.
-
-이 점검에서 찾아 고친 것:
-
-- `infra/teardown.sh`가 자격 증명이 만료된 상태에서 `describe-cluster` 실패를 "클러스터 없음"으로 읽고 삭제를 건너뛰었습니다. 자격 증명을 먼저 확인하고, `ResourceNotFoundException`일 때만 없음으로 봅니다.
-- `infra/teardown.sh`가 현재 kubectl 컨텍스트에서 `helm uninstall`과 서비스 삭제를 했습니다. 컨텍스트가 kind면 kind의 릴리스를 지웁니다. 이 클러스터만 가리키는 임시 kubeconfig를 씁니다.
-- `infra/teardown.sh`의 `kubectl get svc | while` 파이프가 `pipefail`로 실패하면 `eksctl delete cluster` 전에 스크립트가 끝났습니다. 조회와 반복을 나눴습니다.
-- 남은 자원 확인이 클러스터 목록·인스턴스·연결 안 된 볼륨·스택만 출력하고, 무엇이 남아도 0으로 끝났습니다. 로드밸런서·ENI·VPC·NAT 게이트웨이·로그 그룹을 더했고, 남으면 0이 아닌 값으로 끝납니다(`infra/eks/leftovers.sh`).
-- 이전 실행 순서는 kube-prometheus-stack을 버전 없이 설치해 kind(92.3.1)와 다른 버전이 들어갈 수 있었고, Prometheus port-forward가 끊겨도 다시 붙지 않았습니다. 버전을 고정하고 끊기면 다시 붙게 했습니다.
-- 실행 조건(`conditions.md`)에 ECR 주소가 찍혀 계정 ID가 공개 리포트에 들어갈 수 있었습니다. eksctl이 쓰는 kubeconfig 컨텍스트 이름에는 IAM 사용자 이름이 들어갑니다. 계정 ID를 가리고, 컨텍스트는 별칭 `eks-cpu-sllm`을 씁니다.
-- `setup-github-oidc.sh`의 EKS 접근 항목은 API 인증 모드가 필요합니다. dry-run에서 eksctl 기본값이 `API_AND_CONFIG_MAP`인 것을 보고 `cluster.yaml`에 명시했습니다.
-- gh 활성 계정이 저장소 관리자가 아니면 `eks-up`의 secret 등록이 실패합니다(점검한 맥의 활성 계정이 그랬습니다). `make eks-preflight`가 관리자 권한을 확인하고 `gh auth switch`를 안내합니다.
-
-#### kind 리허설 (2026-11-06)
-
-EKS용 값 중 kind에서도 쓸 수 있는 부분을 별도 kind 클러스터(colima 4 vCPU·8GiB, 노드 1개)에 적용해 동작만 확인하고 클러스터를 지웠습니다. 측정은 다시 하지 않았고, 이미지는 kind 측정에 쓴 `cpu-sllm-k8s:kind`를 새로 빌드하지 않고 넣었습니다.
-
-| 확인한 것 | 결과 |
-|---|---|
-| kube-prometheus-stack 92.3.1, 공통 값 + EKS 값 | 설치 완료, Prometheus·operator Running, 서비스 ClusterIP |
-| 차트 기본값(`deploy.yml`이 배포하는 값: CPU 2, 메모리 3Gi, `pullPolicy: IfNotPresent`) | 파드 Ready(`helm --wait` 약 31초), `/health` 200, `/v1/chat/completions` 200, `/metrics`에 `llamacpp:tokens_predicted_total` |
-| `experiments/values-hpa.yaml`로 올림 | HPA가 metrics-server에서 CPU 사용률을 읽음, ServiceMonitor 생성 |
-| `infra/eks/common.sh`의 Prometheus port-forward | 준비 확인과 `container_cpu_cfs_periods_total` 확인 통과, kubectl port-forward를 죽인 뒤 다시 붙음, 정지하면 남은 프로세스 없음 |
-| 수집기 PromQL(`src/sllmbench/prom.py`) | 다섯 질의 모두 숫자를 돌려줌, 수집 대상 llama-server·kubelet up |
-| `scripts/run_conditions.sh`의 클라우드 노드 줄 | 노드에 인스턴스 타입 라벨을 임시로 붙여 출력 확인(arm64에는 `model name`이 없어 CPU 모델은 "확인 불가", SIMD 플래그는 출력). 라벨이 없으면 출력하지 않음 |
-| `infra/iam/setup-github-oidc.sh` | 네임스페이스 생성은 kind에, AWS 호출은 모의 API에 보내 끝까지 통과 |
-| EKS 가드 | kind kubeconfig를 넣으면 `make eks-measure`가 "EKS가 아니다"로 멈춤 |
-
-리허설에서 빠진 것과 이유: eksctl 클러스터·관리형 노드 그룹·EKS 애드온(vpc-cni, coredns, kube-proxy, metrics-server 애드온. kind는 kindnet과 Helm으로 설치한 metrics-server `--kubelet-insecure-tls`를 씀), IAM OIDC 역할과 EKS 접근 항목, ECR 푸시·풀, `deploy.yml` 실행(OIDC와 ECR이 필요), x86 노드, 노드 두 대 사이의 스케줄링, 인터넷을 거치는 port-forward, k6 부하(측정은 다시 하지 않음).
+EKS에서는 한 번도 실행하지 않았습니다. `make eks-preflight` → `eks-up` → `eks-measure` → `eks-down` 순서의 스크립트를 만들고, AWS 없이 할 수 있는 점검과 kind 리허설까지 마쳤습니다. 실행 순서, 켜 둔 채 잊지 않게 둔 장치, kind 측정과 다른 점, 점검에서 찾아 고친 것은 [docs/eks.md](docs/eks.md)에, 단가와 예상 비용은 [infra/COST.md](infra/COST.md)에 있습니다.
 
 ### 실험 입력
 
@@ -224,9 +155,9 @@ CFS 스로틀 비율(스로틀된 주기 ÷ 전체 주기, 부하 시작 1분 �
 
 출처: [reports/grid-guaranteed-20261014T0334Z/REPORT.md](reports/grid-guaranteed-20261014T0334Z/REPORT.md), [reports/grid-burstable-20261014T0413Z/REPORT.md](reports/grid-burstable-20261014T0413Z/REPORT.md)
 
-표에서 읽을 수 있는 것은 다음과 같습니다. 아래 [같은 칸 재실행](#같은-칸-재실행)에서 같은 설정의 처리량이 최대 15.5% 달라졌으므로, 그보다 큰 차이만 결론으로 적었습니다.
+표에서 읽을 수 있는 것은 다음과 같습니다. 아래 [같은 칸 재실행](#같은-칸-재실행)에서 같은 설정의 처리량이 최대 15.5% 달라졌으므로, 그보다 큰 차이만 결론으로 삼고 그 안의 차이는 잡음 범위라고 적었습니다.
 
-- 스레드 수가 CPU limit을 넘으면 스로틀 비율이 0.878~1.000으로 올라갔고, limit 1·2에서는 스레드 수가 limit을 더 크게 넘을수록 처리량이 줄었습니다. limit 1에서 1·2·4·8 스레드가 Guaranteed 28.16 → 26.50 → 16.44 → 7.10, Burstable 27.19 → 26.04 → 16.15 → 7.23 tokens/s였고, p95는 Guaranteed 7612 → 28228ms였습니다. limit 2에서도 8 스레드는 2 스레드의 절반 수준이었습니다(22.06 / 21.34 대 42.59 / 39.55). limit 4에서는 8 스레드가 4 스레드보다 낮았지만 차이가 잡음 범위 안이었습니다(아래 셋째 항목).
+- 스레드 수가 CPU limit을 넘으면 스로틀 비율이 0.878~1.000으로 올라갔고, limit 1·2에서 스레드 수가 limit의 4배 이상인 칸은 처리량이 뚜렷이 줄었습니다. limit 1에서 1·2·4·8 스레드가 Guaranteed 28.16 → 26.50 → 16.44 → 7.10, Burstable 27.19 → 26.04 → 16.15 → 7.23 tokens/s였고, p95는 1 → 8 스레드에서 Guaranteed 7612 → 28228ms였습니다. 스레드 수가 limit의 2배인 칸의 감소는 limit 1의 1 → 2 스레드가 5.9% / 4.2%, limit 2의 2 → 4 스레드가 12.9% / 7.2%로 잡음 범위 안이라 결론으로 삼지 않았습니다(limit 2의 같은 구간은 재실행에서 41.68 → 31.34로 24.8% 줄어, 폭이 실행마다 달랐습니다). limit 2에서도 8 스레드는 2 스레드의 절반 수준이었습니다(22.06 / 21.34 대 42.59 / 39.55). limit 4에서는 8 스레드가 4 스레드보다 낮았지만 차이가 잡음 범위 안이었습니다(아래 셋째 항목).
 - 1 스레드는 limit을 1·2·4로 늘려도 26.79~28.16 tokens/s로 거의 같았습니다. limit을 올려도 스레드를 늘리지 않으면 처리량이 늘지 않았습니다.
 - 2 스레드에 limit 2 이상을 주면 1 스레드보다 높았습니다(36.37~42.59, 재실행 포함). 4 스레드·limit 4는 1회차(50.88)와 Burstable(52.02)에서는 2 스레드보다 높았지만 재실행(43.08)에서는 2 스레드·limit 2(41.68)와 거의 같아, 4 스레드로 얼마나 더 오르는지는 이 측정으로 말할 수 없습니다. limit 4에서 8 스레드가 4 스레드보다 낮았던 것(45.27 대 50.88, 45.62 대 52.02)도 차이가 잡음 범위 안입니다.
 - 스레드 수와 limit이 같은 칸에서도 스로틀이 0이 아니었습니다(1·1에서 0.219 / 0.194, 2·2에서 0.182 / 0.200). 생성 스레드 외의 서버 스레드(HTTP 처리 등)가 같은 쿼터를 쓰기 때문으로 보이지만 확인하지는 않았습니다.
@@ -295,16 +226,21 @@ CFS 스로틀 비율(스로틀된 주기 ÷ 전체 주기, 부하 시작 1분 �
 
 ### 산출물 규칙
 
-측정 한 번이 `reports/<run-id>/` 폴더 하나가 됩니다. 원자료는 `results/<run-id>/`에 남고 커밋하지 않습니다. 자세한 규칙은 [reports/README.md](reports/README.md)에 있습니다.
+측정 한 번이 `reports/<run-id>/` 폴더 하나가 됩니다. k6·수집기 원자료는 `results/<run-id>/`에 남고 커밋하지 않습니다. 표를 만든 요약 CSV(`grid.csv`, `steps.csv`, `scale.csv`, `timeline.csv`)는 `reports/<run-id>/`에 함께 커밋해, 아래처럼 표와 그림을 다시 만들 수 있습니다. 자세한 규칙은 [reports/README.md](reports/README.md)에 있습니다.
+
+```bash
+uv run sllmbench-report --grid reports/grid-guaranteed-20261014T0334Z/grid.csv --out /tmp/grid-check
+```
 
 | 파일 | 내용 |
 |---|---|
 | `results/<run-id>/*-k6.csv` | k6 `--out csv` 원자료 |
 | `results/<run-id>/*-cluster.csv` | 수집기 샘플: 레플리카, HPA 목표, CPU 코어, 스로틀 비율, 서버 tokens/s, 대기 요청 |
-| `results/<run-id>/grid.csv` | 격자 한 칸당 한 줄: threads, cpu_limit, qos, tokens/s, 스로틀 비율, p95, 오류율 |
-| `results/<run-id>/timeline.csv` | 15초 구간별: Ready 레플리카, HPA 목표, req/s, p95, tokens/s, 스로틀 비율 |
-| `results/<run-id>/steps.csv` | HPA 계단마다 한 줄: 완료 요청 수, p95, tokens/s, 레플리카, CPU, 스로틀 비율 |
-| `results/<run-id>/hpa-watch.txt`, `pods-watch.txt`, `scale.csv` | HPA·파드 상태 변화 기록과, 그것으로 계산한 스케일 시점·파드 Ready까지 걸린 시간 |
+| `reports/<run-id>/grid.csv` | 격자 한 칸당 한 줄: threads, cpu_limit, qos, tokens/s, 스로틀 비율, p95, 오류율 |
+| `reports/<run-id>/timeline.csv` | 15초 구간별: Ready 레플리카, HPA 목표, req/s, p95, tokens/s, 스로틀 비율 |
+| `reports/<run-id>/steps.csv` | HPA 계단마다 한 줄: 완료 요청 수, p95, tokens/s, 레플리카, CPU, 스로틀 비율 |
+| `results/<run-id>/hpa-watch.txt`, `pods-watch.txt` | HPA·파드 상태 변화 기록 |
+| `reports/<run-id>/scale.csv` | 위 기록으로 계산한 스케일 시점과 파드 Ready까지 걸린 시간 |
 | `results/<run-id>/conditions.md` | `scripts/run_conditions.sh`가 남긴 실행 조건 |
 | `reports/<run-id>/REPORT.md` | 실행 조건과 위 CSV로 만든 표·그림 |
 | `reports/<run-id>/host-power.txt` | 실행 구간 앞뒤의 macOS 잠자기·깨어남 기록(`pmset -g log` 발췌) |
@@ -332,7 +268,7 @@ cpu-sllm-k8s/
 ├── src/sllmbench/          수집기와 리포트 생성기
 ├── tests/                  단위 테스트와 합성 픽스처
 ├── reports/                측정 리포트(실행 하나당 폴더 하나)
-├── docs/diagrams/          아키텍처 다이어그램(HTML 원본·PNG)
+├── docs/                   EKS 실행 순서와 점검 기록(eks.md), 아키텍처 다이어그램(diagrams/)
 └── .github/workflows/      ci.yml, deploy.yml
 ```
 
@@ -374,7 +310,7 @@ cpu-sllm-k8s/
 - HPA 실험의 k6 파드는 requests가 없는(BestEffort) 파드로 측정 대상과 같은 노드에서 돌았고, 높은 계단(분당 60·80)에서 요청 일부를 보내지 못했습니다(리포트의 `dropped` 열).
 - HPA는 CPU 사용률 기준 한 종류만 구현했습니다. 대기 요청 수(`llamacpp:requests_deferred`) 기준 HPA는 Prometheus Adapter나 KEDA가 필요해 포함하지 않았습니다.
 - kind용 Prometheus는 수집기가 쓰지 않는 수집 대상(kube-state-metrics, node-exporter, 컨트롤 플레인)과 기본 규칙을 끈 구성입니다.
-- 롤링 업데이트 중 실패 요청 수, 메모리·OOM 경계, EC2·ECS와의 비교는 계획에만 있고 구현하지 않았습니다.
+- 롤링 업데이트 중 실패 요청 수, 메모리·OOM 경계, EC2·ECS와의 비교는 범위에 넣지 않았습니다.
 
 ## 라이선스
 

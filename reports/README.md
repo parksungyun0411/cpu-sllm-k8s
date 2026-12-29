@@ -6,12 +6,15 @@
 reports/
 └── <run-id>/              # 예: grid-guaranteed-20261014T0334Z, hpa-20261014T0700Z
     ├── REPORT.md          # sllmbench-report가 만든 실행 조건·표·그림 목록
+    ├── grid.csv           # 격자 실행의 요약 CSV(REPORT.md 표의 입력)
+    ├── steps.csv, scale.csv, timeline.csv  # HPA 실행의 요약 CSV(REPORT.md 표의 입력)
     ├── grid_*.png         # 스레드 × CPU limit 히트맵 (tokens/s, 스로틀 비율, p95)
     └── hpa_timeline.png   # 레플리카·처리량·p95·스로틀 비율의 시간 축 그림
 ```
 
 - `host-power.txt`: 실행 구간 앞뒤의 macOS 잠자기·깨어남 기록. `scripts/host_power.sh <시작 UTC> <끝 UTC>`가 `pmset -g log`에서 뽑는다. 실행 중 호스트가 멈추지 않았음을 확인하는 근거로 둔다.
 - 원자료(k6 CSV, 수집기 CSV, watch 기록)는 `results/<run-id>/`에 쌓이고 커밋하지 않는다.
+- 요약 CSV는 리포트를 만든 뒤 `results/<run-id>/`에서 이 폴더로 그대로 복사한다. `sllmbench-report`에 넣으면 `REPORT.md`의 표가 다시 나온다.
 - 실행 조건(클러스터·노드·이미지·VM 크기·배포 값·실험 입력)은 실험 스크립트가 `scripts/run_conditions.sh`로
   `results/<run-id>/conditions.md`에 남기고, `sllmbench-report --conditions`가 `REPORT.md` 머리에 그대로 넣는다.
   손으로 옮겨 적지 않는다.

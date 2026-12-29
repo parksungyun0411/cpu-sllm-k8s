@@ -2,7 +2,7 @@
 # EKS에서 kind와 같은 다섯 실행을 같은 순서로 돌리고, 실행마다 reports/<run-id>/를 만든다.
 #   make eks-measure
 #   EXPERIMENTS="hpa hpa-steps20" make eks-measure     # 일부만 다시 돌릴 때
-# 실험 스크립트(scripts/run_grid.sh, run_hpa.sh)와 입력값은 kind 측정과 같다. 다른 점은 README의 EKS 절에 적었다.
+# 실험 스크립트(scripts/run_grid.sh, run_hpa.sh)와 입력값은 kind 측정과 같다. 다른 점은 docs/eks.md에 적었다.
 set -euo pipefail
 # shellcheck source=infra/eks/common.sh
 source "$(dirname "$0")/common.sh"
