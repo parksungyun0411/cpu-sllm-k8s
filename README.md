@@ -312,6 +312,10 @@ cpu-sllm-k8s/
 - kind용 Prometheus는 수집기가 쓰지 않는 수집 대상(kube-state-metrics, node-exporter, 컨트롤 플레인)과 기본 규칙을 끈 구성입니다.
 - 롤링 업데이트 중 실패 요청 수, 메모리·OOM 경계, EC2·ECS와의 비교는 범위에 넣지 않았습니다.
 
+## AI 도구 사용
+
+이 저장소의 코드와 문서를 작성하고 고치는 데 AI 코딩 도구(Claude Code)를 썼습니다. 측정값은 `reports/` 아래 실행별 CSV에서 다시 확인할 수 있습니다.
+
 ## 라이선스
 
 코드는 [MIT](LICENSE) 라이선스를 따릅니다. 이미지 빌드 시 받는 모델 [Qwen/Qwen2.5-1.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF)는 Apache-2.0이며 저장소에는 포함하지 않습니다. 런타임 llama.cpp는 MIT 라이선스입니다.
