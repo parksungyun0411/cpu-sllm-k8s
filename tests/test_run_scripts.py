@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from sllmbench import kube
+from sllmbench import kube, prom
 
 ROOT = Path(__file__).parent.parent
 STUB = r"""#!/usr/bin/env bash
@@ -24,10 +24,14 @@ case "$name $*" in
     exec /bin/sleep 30 ;;
   "kubectl "*" get $DIES "*" --watch "*) exit 1 ;;
   "kubectl "*" --watch "*) exec /bin/sleep 30 ;;
+  "kubectl "*" port-forward "*) [[ "$DIES" != port-forward ]] || exit 1; exec /bin/sleep 30 ;;
+  "sleep 3") exec /bin/sleep 0.3 ;;
   "k6 run "*) /bin/sleep 1 ;;
   "kubectl "*"apply -f -") cat > /dev/null ;;
   "kubectl "*" exec k6 -- cat /work/exit-code") /bin/sleep 1; echo "$K6_EXIT" ;;
   "kubectl "*" cp k6:"*) echo raw > "${@: -1}" ;;
+  "kubectl config current-context") echo test ;;
+  "kubectl version "*) exit 1 ;;
   "kubectl "*Replicas*) echo 1 ;;
   "kubectl "*".status.replicas"*) echo 1 ;;
   "kubectl "*".status.phase"*) echo Running ;;
@@ -49,7 +53,8 @@ def run_script(tmp_path):
     (work / "scripts" / "run_conditions.sh").chmod(0o755)
     log = tmp_path / "calls.log"
 
-    def run(script, k6_exit="0", dies="", poll_error=""):
+    def run(script, k6_exit="0", dies="", poll_error="", run_id="test-run", args=()):
+        log.write_text("")
         env = os.environ | {
             "PATH": f"{stub_bin}{os.pathsep}{os.environ['PATH']}",
             "STUB_LOG": str(log),
@@ -58,12 +63,12 @@ def run_script(tmp_path):
             "POLL_ERROR": poll_error,
             "IMAGE_REPO": "repo",
             "IMAGE_TAG": "tag",
-            "RUN_ID": "test-run",
+            "RUN_ID": run_id,
             "THREADS": "1",
             "LIMITS": "1",
         }
         done = subprocess.run(
-            ["bash", str(ROOT / "scripts" / script)],
+            ["bash", str(ROOT / "scripts" / script), *args],
             cwd=work,
             env=env,
             capture_output=True,
@@ -71,7 +76,7 @@ def run_script(tmp_path):
             timeout=60,
             check=False,
         )
-        return done, log.read_text(), work / "results" / "test-run"
+        return done, log.read_text(), work / "results" / run_id
 
     return run
 
@@ -113,14 +118,63 @@ def test_scripts_stop_when_a_recorder_dies_early(run_script, script, dies, name)
 
 
 @pytest.mark.parametrize("script", ["run_grid.sh", "run_hpa.sh"])
-def test_scripts_record_failed_samples(run_script, script):
-    # 실패가 없으면 적지 않는다.
-    _, _, out = run_script(script)
-    assert "답을 받지 못한" not in (out / "conditions.md").read_text()
-    done, calls, _ = run_script(script, poll_error=f"kubectl 실패, {kube.GAVE_UP}: refused")
+@pytest.mark.parametrize(
+    ("logged", "recorded"),
+    [
+        (f"kubectl 실패, {kube.GAVE_UP}: refused", "답을 받지 못한 수집기 질의: 1건"),
+        (f"cpu_cores: {prom.EMPTY}", "Prometheus가 빈 결과를 준 질의: 1건"),
+    ],
+)
+def test_scripts_record_blank_samples(run_script, script, logged, recorded):
+    # 빈 값이 없으면 적지 않는다.
+    _, _, out = run_script(script, run_id="clean")
+    assert recorded.split(":")[0] not in (out / "conditions.md").read_text()
+    done, calls, out = run_script(script, poll_error=logged)
     assert done.returncode == 0, done.stderr
-    assert "답을 받지 못한 수집기 질의: 1건" in (out / "conditions.md").read_text()
+    assert recorded in (out / "conditions.md").read_text()
     assert re.search(r"sllmbench-collect (summarize|steps)", calls)
+
+
+@pytest.mark.parametrize("script", ["run_grid.sh", "run_hpa.sh"])
+def test_scripts_refuse_a_run_id_with_results(run_script, script):
+    """같은 RUN_ID로 다시 돌리면 이전 실행의 샘플·표 뒤에 이어 써서 두 실행이 섞인다."""
+    run_script(script)
+    done, calls, _ = run_script(script)
+    assert done.returncode != 0
+    assert "이미 결과가 있다" in done.stderr
+    assert calls == ""
+
+
+def test_run_grid_stops_when_port_forward_fails(run_script):
+    """8080을 다른 프로세스가 쓰고 있으면 k6가 파드가 아니라 그쪽에 부하를 보낸다."""
+    done, calls, _ = run_script("run_grid.sh", dies="port-forward")
+    assert done.returncode != 0
+    assert "port-forward" in done.stderr
+    assert "k6 run" not in calls
+
+
+def test_run_conditions_marks_values_it_could_not_read(run_script):
+    """명령이 실패한 항목을 빈칸으로 두면 확인한 것처럼 보인다."""
+    done, _, _ = run_script("run_conditions.sh")
+    assert done.returncode == 0, done.stderr
+    for item in ["Kubernetes", "파드 이미지", "llama-server"]:
+        assert re.search(rf"^- {item}: .*확인 불가", done.stdout, re.MULTILINE)
+    assert "``" not in done.stdout.replace("```", "")
+    assert not re.search(r"^- [^:\n]*: *$", done.stdout, re.MULTILINE)
+
+
+@pytest.mark.parametrize(
+    ("oldest", "covered"), [("2026-10-14 03:00:00", True), ("2026-10-14 06:00:00", False)]
+)
+def test_host_power_says_when_the_log_misses_the_run(run_script, tmp_path, oldest, covered):
+    """pmset 로그가 실행 시작보다 뒤에서 시작하면 잠자기 줄이 없어도 잠들지 않았다는 근거가 아니다."""
+    for name, body in {"pmset": f'echo "{oldest} +0000 Assertions x"', "sysctl": "echo m"}.items():
+        (tmp_path / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / "bin" / name).chmod(0o755)
+    done, _, _ = run_script("host_power.sh", args=["2026-10-14T05:00:00", "2026-10-14T06:30:00"])
+    assert done.returncode == 0, done.stderr
+    assert ("(해당 줄 없음)" in done.stdout) == covered
+    assert ("확인하지 못했다" in done.stdout) != covered
 
 
 @pytest.mark.parametrize("script", ["run_grid.sh", "run_hpa.sh"])

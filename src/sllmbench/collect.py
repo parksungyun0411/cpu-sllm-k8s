@@ -21,7 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from sllmbench import k6csv, kube
-from sllmbench.prom import PromClient, queries
+from sllmbench.prom import EMPTY, PromClient, queries
 
 CLUSTER_COLUMNS = [
     "timestamp",
@@ -113,6 +113,10 @@ def sample(prom: PromClient, namespace: str, deployment: str, window: str) -> di
         except (OSError, HTTPException, ValueError) as exc:
             print(f"prometheus 질의 실패 ({name}), {kube.GAVE_UP}: {exc!r}", file=sys.stderr)
             row[name] = math.nan
+        else:
+            # 파드가 막 떠 지표가 아직 없을 때도 비므로 질의 실패와는 따로 센다.
+            if math.isnan(row[name]):
+                print(f"prometheus {EMPTY} ({name})", file=sys.stderr)
     return row
 
 
@@ -250,6 +254,10 @@ def build_scale(events: list[dict], pods: dict[str, dict], t0: float) -> pd.Data
 
 
 def scale(args: argparse.Namespace) -> None:
+    # kubectl --watch는 시작하면서 현재 상태를 한 번 찍는다. 빈 파일은 변화가 없던 것이 아니라 기록하지 못한 것이다.
+    for path in (args.hpa_watch, args.pods_watch):
+        if not Path(path).read_text(encoding="utf-8").strip():
+            raise ValueError(f"{path}에 기록이 없다")
     out = build_scale(
         kube.parse_hpa_watch(Path(args.hpa_watch).read_text(encoding="utf-8")),
         kube.parse_pods_watch(Path(args.pods_watch).read_text(encoding="utf-8")),

@@ -21,7 +21,13 @@ start_watchdog() {
 }
 
 echo "== 1. EKS 클러스터"
-status="$(aws eks describe-cluster --region "$REGION" --name "$CLUSTER" --query cluster.status --output text 2>/dev/null || true)"
+if ! status="$(aws eks describe-cluster --region "$REGION" --name "$CLUSTER" --query cluster.status --output text 2>&1)"; then
+  if [[ "$status" != *ResourceNotFoundException* ]]; then
+    echo "클러스터 상태를 읽지 못했다: ${status}" >&2
+    exit 1
+  fi
+  status=""
+fi
 if [[ -z "$status" ]]; then
   # 과금은 컨트롤 플레인이 만들어지는 동안에도 붙는다. 생성 명령을 내리기 전에 시각을 남기고 감시를 켠다.
   state_set CREATED_AT "$(date +%s)"

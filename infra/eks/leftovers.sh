@@ -34,22 +34,23 @@ info() {
   echo "  [참고] ${what}: ${out:-없음}"
 }
 
-echo "남은 자원 확인 (리전 ${REGION}, 클러스터 ${CLUSTER})"
-eks_cluster() {
-  local out
-  if out="$(r eks describe-cluster --name "$CLUSTER" --query cluster.status --output text 2>&1)"; then
-    echo "$CLUSTER $out"
-  elif [[ "$out" != *ResourceNotFoundException* ]]; then
+# unless_missing <오류 이름> <명령...>: 자원이 없다는 오류면 빈 출력으로 통과하고, 다른 오류면 실패한다.
+unless_missing() {
+  local missing="$1" out
+  shift
+  if out="$("$@" 2>&1)"; then
+    echo "$out"
+  elif [[ "$out" != *"$missing"* ]]; then
     echo "$out" >&2
     return 1
   fi
 }
-check "EKS 클러스터" eks_cluster
-nodegroups() {
-  r eks describe-cluster --name "$CLUSTER" >/dev/null 2>&1 || return 0
+
+echo "남은 자원 확인 (리전 ${REGION}, 클러스터 ${CLUSTER})"
+check "EKS 클러스터" unless_missing ResourceNotFoundException \
+  r eks describe-cluster --name "$CLUSTER" --query 'cluster.[name,status]' --output text
+check "EKS 노드 그룹" unless_missing ResourceNotFoundException \
   r eks list-nodegroups --cluster-name "$CLUSTER" --query nodegroups --output text
-}
-check "EKS 노드 그룹" nodegroups
 check "EC2 인스턴스(태그 eks:cluster-name=${CLUSTER})" \
   r ec2 describe-instances --filters "Name=instance-state-name,Values=pending,running,stopping,stopped" \
   "Name=tag:eks:cluster-name,Values=${CLUSTER}" --query 'Reservations[].Instances[].[InstanceId,InstanceType,State.Name]' --output text
@@ -59,13 +60,22 @@ check "EC2 인스턴스(태그 project=cpu-sllm-k8s)" \
 
 # eksctl이 만든 VPC가 남아 있으면 그 안의 로드밸런서·ENI가 VPC 삭제를 막고 있을 수 있다.
 # VPC가 없어졌다면 그 안의 로드밸런서·ENI도 남아 있을 수 없다.
-vpcs="$(r ec2 describe-vpcs --filters "Name=tag:alpha.eksctl.io/cluster-name,Values=${CLUSTER}" --query 'Vpcs[].VpcId' --output text 2>/dev/null || true)"
-saved_vpc="$(state_get VPC_ID)"
-if [[ -n "$saved_vpc" && " $vpcs " != *" $saved_vpc "* ]]; then
-  if r ec2 describe-vpcs --vpc-ids "$saved_vpc" >/dev/null 2>&1; then vpcs="$vpcs $saved_vpc"; fi
-fi
-check "eksctl VPC(태그 alpha.eksctl.io/cluster-name=${CLUSTER})" echo "$vpcs"
-for vpc in $vpcs; do
+# 태그로 찾은 것에, eks-up이 적어 둔 VPC_ID가 아직 있으면 더한다.
+eksctl_vpcs() {
+  local vpcs saved
+  vpcs="$(r ec2 describe-vpcs --filters "Name=tag:alpha.eksctl.io/cluster-name,Values=${CLUSTER}" \
+    --query 'Vpcs[].VpcId' --output text)" || return 1
+  saved="$(state_get VPC_ID)"
+  if [[ -n "$saved" && "$vpcs" != *"$saved"* ]]; then
+    saved="$(unless_missing InvalidVpcID.NotFound \
+      r ec2 describe-vpcs --vpc-ids "$saved" --query 'Vpcs[].VpcId' --output text)" || return 1
+    vpcs="$vpcs $saved"
+  fi
+  echo "$vpcs"
+}
+check "eksctl VPC(태그 alpha.eksctl.io/cluster-name=${CLUSTER} 또는 eks-up이 적어 둔 VPC)" eksctl_vpcs
+# 조회 실패는 위에서 이미 확인 실패로 셌다.
+for vpc in $(eksctl_vpcs 2>/dev/null || true); do
   check "로드밸런서 ELBv2 (${vpc})" r elbv2 describe-load-balancers \
     --query "LoadBalancers[?VpcId=='${vpc}'].[LoadBalancerName,Type,State.Code]" --output text
   check "로드밸런서 Classic (${vpc})" r elb describe-load-balancers \
@@ -87,18 +97,25 @@ check "CloudWatch 로그 그룹 /aws/eks/${CLUSTER}" r logs describe-log-groups 
 info "연결 안 된 EBS 볼륨(리전 전체)" r ec2 describe-volumes --filters Name=status,Values=available \
   --query 'Volumes[].[VolumeId,Size,CreateTime]' --output text
 info "연결 안 된 Elastic IP(리전 전체)" r ec2 describe-addresses --query 'Addresses[?AssociationId==null].PublicIp' --output text
-if r ecr describe-repositories --repository-names "$ECR_REPO" >/dev/null 2>&1; then
-  info "ECR ${ECR_REPO} 이미지 수와 합계 바이트(저장 용량만큼 월 과금, 지우려면 make eks-down-all)" \
-    r ecr describe-images --repository-name "$ECR_REPO" --query '[length(imageDetails), sum(imageDetails[].imageSizeInBytes)]' --output text
+# ECR 저장소는 eks-down이 일부러 남긴다. 남아 있어도 실패로 세지 않지만 과금되는 것은 적는다.
+if ! ecr="$(unless_missing RepositoryNotFoundException r ecr describe-images --repository-name "$ECR_REPO" \
+  --query '[length(imageDetails), sum(imageDetails[].imageSizeInBytes)]' --output text 2>&1)"; then
+  echo "  [확인 실패] ECR 저장소 ${ECR_REPO}: ${ecr}"
+  LEFT=1
+elif [[ -n "$ecr" ]]; then
+  echo "  [참고] ECR ${ECR_REPO} 이미지 수와 합계 바이트: $(tr '\t' ' ' <<<"$ecr")"
 else
   echo "  [없음] ECR 저장소 ${ECR_REPO}"
 fi
-if aws iam get-role --role-name "$ROLE_NAME" >/dev/null 2>&1; then
-  echo "  [참고] IAM 역할(${ROLE_NAME})이 남아 있다(과금 없음, 지우려면 make eks-down-all)"
-fi
+info "IAM 역할 ${ROLE_NAME}(과금 없음, 지우려면 make eks-down-all)" \
+  unless_missing NoSuchEntity aws iam get-role --role-name "$ROLE_NAME" --query Role.RoleName --output text
 
 if (( LEFT )); then
   echo "과금될 수 있는 자원이 남았거나 확인하지 못한 항목이 있다. 위 [남음]·[확인 실패]를 콘솔에서 확인하고 지운다."
   exit 1
 fi
-echo "이 프로젝트의 과금 자원이 남아 있지 않다."
+if [[ -n "$ecr" ]]; then
+  echo "클러스터 쪽 과금 자원은 남아 있지 않다. ECR 저장소(${ECR_REPO})는 저장 용량만큼 월 과금된다(지우려면 make eks-down-all)."
+else
+  echo "이 프로젝트의 과금 자원이 남아 있지 않다."
+fi

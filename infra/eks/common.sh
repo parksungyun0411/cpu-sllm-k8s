@@ -104,6 +104,11 @@ mask_account_id() {
 # PROM_PF_FLAG 파일을 지우면 반복이 끝난다(stop_prom_port_forward).
 start_prom_port_forward() {
   local port="$1" svc="${PROM_SERVICE:-kps-kube-prometheus-stack-prometheus}"
+  # 다른 Prometheus가 이 포트에서 답하면 port-forward가 실패해도 준비된 것으로 보인다.
+  if curl -fsS "http://localhost:${port}/-/ready" >/dev/null 2>&1; then
+    echo "localhost:${port}에서 이미 다른 Prometheus가 응답한다. 끄거나 PROM_PORT를 바꾼다." >&2
+    return 1
+  fi
   PROM_PF_FLAG="$(mktemp)"
   (
     while [[ -f "$PROM_PF_FLAG" ]]; do

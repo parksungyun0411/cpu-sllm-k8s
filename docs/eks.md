@@ -14,18 +14,18 @@ make eks-down-all    # 다음 측정 계획이 없을 때. ECR 저장소와 배�
 
 | 단계 | 하는 일 |
 |---|---|
-| `eks-preflight` | CLI와 버전(kubectl과 서버의 마이너 버전 차이는 경고만), 자격 증명, 리전 사용 가능 여부, `c7i.2xlarge`를 제공하는 영역 2개 이상, 온디맨드 표준 vCPU 한도(L-1216C47A)에서 사용 중인 vCPU를 뺀 값이 16 이상, EKS 1.35가 표준 지원인지, metrics-server 애드온, 알림이 걸린 예산, gh 계정의 저장소 관리자 권한과 main의 `deploy.yml`, 로컬 포트 8080·19090, `eksctl create cluster --dry-run`. 하나라도 실패하면 0이 아닌 값으로 끝나고 `eks-up`도 멈춥니다 |
+| `eks-preflight` | CLI와 버전(kubectl과 서버의 마이너 버전 차이는 경고만), 자격 증명, 리전 사용 가능 여부, `c7i.2xlarge`를 제공하는 영역 2개 이상, 온디맨드 표준 vCPU 한도(L-1216C47A)에서 사용 중인 vCPU(이 클러스터의 노드는 제외)를 뺀 값이 16 이상, EKS 1.35가 표준 지원인지, metrics-server 애드온, 알림이 걸린 예산, gh 계정의 저장소 관리자 권한과 main의 `deploy.yml`, 로컬 포트 8080·19090, `eksctl create cluster --dry-run`. 하나라도 실패하면 0이 아닌 값으로 끝나고 `eks-up`도 멈춥니다 |
 | `eks-up` | `eksctl create cluster`(명령 전에 시각을 남기고 켜짐 감시를 켬), 전용 kubeconfig `.eks/kubeconfig`(컨텍스트 `eks-cpu-sllm`), `infra/iam/setup-github-oidc.sh`, kind와 같은 kube-prometheus-stack 92.3.1(공통 값 + `kube-prometheus-stack-values-eks.yaml`), GitHub secret·variable 등록 → `gh workflow run deploy.yml` → 실행 완료와 ECR 이미지 확인. 다시 돌리면 이미 있는 클러스터·역할·이미지는 건너뜁니다 |
 | `eks-measure` | 격자 Guaranteed, 격자 Burstable, HPA 기본 계단, 격자 4칸 재실행, HPA 높인 계단(`STEPS=20,40,60,80`)을 kind와 같은 순서·입력으로 돌리고, 실행마다 `REPORT.md`와 `host-power.txt`를 만듭니다. `EXPERIMENTS="hpa hpa-steps20" make eks-measure`처럼 일부만 돌릴 수 있습니다 |
-| `eks-down` | 자격 증명 확인 → 임시 kubeconfig로 Helm 릴리스·LoadBalancer 서비스·PVC 정리 → `eksctl delete cluster --wait` → 남은 자원 확인 |
+| `eks-down` | 자격 증명 확인 → 임시 kubeconfig로 Helm 릴리스·LoadBalancer 서비스·PVC 정리 → `eksctl delete cluster --wait` → 남은 자원 확인. `eks-down-all`은 ECR 저장소와 배포 역할도 지우고, 지우지 못한 것이 있으면 0이 아닌 값으로 끝납니다 |
 | `eks-status`, `eks-leftovers` | 켜진 시간과 노드 그룹 상태 / 남은 자원만 다시 확인 |
 | `eks-offline-check` | AWS 없이 하는 정적 검사(아래) |
 
 켜 둔 채 잊지 않게 둔 장치:
 
-- 켜진 시각은 AWS의 클러스터 생성 시각(`createdAt`)을 `.eks/state.env`에 남기고, 모든 `make eks-*`가 켜진 시간을 출력합니다. 4시간(`WARN_HOURS`)이 지나면 경고 문구와 터미널 벨을 냅니다.
+- 켜진 시각은 AWS의 클러스터 생성 시각(`createdAt`)을 `.eks/state.env`에 남깁니다. `eks-preflight`, `eks-up`, `eks-measure`, `eks-down`은 이 기록이 있으면 켜진 시간을 출력하고, `eks-status`는 AWS에 물어 출력합니다. 4시간(`WARN_HOURS`)이 지나면 경고 문구와 터미널 벨을 냅니다.
 - `eks-up`이 백그라운드 감시(`infra/eks/watchdog.sh`)를 띄워, 4시간이 지나면 30분마다 macOS 알림을 띄웁니다. 측정 도중일 수 있어 클러스터를 자동으로 지우지는 않습니다. 맥을 재부팅하면 감시도 끝나므로 `make eks-status`로 확인합니다.
-- `eks-down`은 끝에 남은 자원을 확인합니다. EKS 클러스터·노드 그룹, 태그로 찾은 EC2 인스턴스와 EBS 볼륨, eksctl VPC와 그 안의 로드밸런서(ELBv2·Classic)·ENI·NAT 게이트웨이, `eksctl-cpu-sllm-*` CloudFormation 스택, `/aws/eks/cpu-sllm` 로그 그룹 중 하나라도 남으면 0이 아닌 값으로 끝납니다. 리전 전체의 연결 안 된 EBS 볼륨·Elastic IP, ECR 이미지 수와 크기, 배포 역할은 참고로 출력합니다.
+- `eks-down`은 끝에 남은 자원을 확인합니다. EKS 클러스터·노드 그룹, 태그로 찾은 EC2 인스턴스와 EBS 볼륨, eksctl VPC와 그 안의 로드밸런서(ELBv2·Classic)·ENI·NAT 게이트웨이, `eksctl-cpu-sllm-*` CloudFormation 스택, `/aws/eks/cpu-sllm` 로그 그룹 중 하나라도 남거나 조회에 실패하면 0이 아닌 값으로 끝납니다. VPC는 태그와 `eks-up`이 `.eks/state.env`에 적어 둔 ID로 찾고, 이 파일은 확인을 통과한 뒤에 지웁니다. 리전 전체의 연결 안 된 EBS 볼륨·Elastic IP, ECR 이미지 수와 크기, 배포 역할은 참고로 출력합니다. ECR 이미지가 남아 있으면 저장 용량만큼 과금된다고 마지막 줄에 적습니다.
 
 kind 측정과 다른 점:
 
@@ -57,6 +57,14 @@ AWS에는 아무 요청도 보내지 않았습니다.
 - 실행 조건(`conditions.md`)에 ECR 주소가 찍혀 계정 ID가 공개 리포트에 들어갈 수 있었습니다. eksctl이 쓰는 kubeconfig 컨텍스트 이름에는 IAM 사용자 이름이 들어갑니다. 계정 ID를 가리고, 컨텍스트는 별칭 `eks-cpu-sllm`을 씁니다.
 - `setup-github-oidc.sh`의 EKS 접근 항목은 API 인증 모드가 필요합니다. dry-run에서 eksctl 기본값이 `API_AND_CONFIG_MAP`인 것을 보고 `cluster.yaml`에 명시했습니다.
 - gh 활성 계정이 저장소 관리자가 아니면 `eks-up`의 secret 등록이 실패합니다(점검한 맥의 활성 계정이 그랬습니다). `make eks-preflight`가 관리자 권한을 확인하고 `gh auth switch`를 안내합니다.
+
+2026-12-30에 스크립트를 다시 검토해 고친 것(가짜 `aws`·`eksctl`·`kubectl`을 쓴 테스트 `tests/test_eks_scripts.py`로만 확인했습니다):
+
+- `make eks-down-all`이 ECR 저장소나 배포 역할을 지우지 못해도 "지웠다"고 적고 0으로 끝났습니다. 지운 것, 원래 없던 것, 지우지 못한 것을 나눠 적습니다.
+- `infra/teardown.sh`가 `.eks/state.env`를 먼저 지워 `eks-up`이 적어 둔 VPC를 확인하지 못했고, `infra/eks/leftovers.sh`는 VPC·노드 그룹·ECR 조회가 실패해도 "없음"으로 적었습니다.
+- `make eks-preflight`가 이 클러스터의 노드까지 사용 중인 vCPU로 세어, 한도가 16이면 `eks-up`을 다시 돌릴 때 막혔습니다. 인스턴스 목록이나 노드 타입의 vCPU 수를 읽지 못했을 때는 0으로 계산해 통과했습니다.
+- `make eks-up`이 클러스터 조회 실패를 "클러스터 없음"으로 읽고 생성을 시작했습니다. `ResourceNotFoundException`일 때만 만듭니다.
+- `make eks-measure`의 Prometheus port-forward가 실패해도 같은 포트에서 다른 Prometheus가 답하면 그 값을 읽었습니다. 이미 응답하는 포트면 멈춥니다.
 
 ## kind 리허설 (2026-11-06)
 

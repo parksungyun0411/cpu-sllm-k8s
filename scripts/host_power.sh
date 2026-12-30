@@ -21,14 +21,20 @@ print(f"hw.model: {model}")
 print(f"실행 구간(UTC): {sys.argv[1]} ~ {sys.argv[2]}")
 print("발췌 범위: 실행 시작 1시간 전부터 끝까지의 Sleep·Wake·DarkWake·ThermalEvent 줄, Wake Requests 제외 (시각은 기록 그대로)\n")
 found = False
+oldest = None
 for line in sys.stdin:
     m = re.match(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ([+-]\d{4}) (\S+)", line)
-    if not m or m.group(3) not in ("Sleep", "Wake", "DarkWake", "ThermalEvent") or "Wake Requests" in line:
+    if not m:
         continue
     t = dt.datetime.strptime(m.group(1) + m.group(2), "%Y-%m-%d %H:%M:%S%z")
+    oldest = oldest or t
+    if m.group(3) not in ("Sleep", "Wake", "DarkWake", "ThermalEvent") or "Wake Requests" in line:
+        continue
     if start - dt.timedelta(hours=1) <= t <= end:
         print(re.sub(r"\s+", " ", line.strip())[:200])
         found = True
-if not found:
+if oldest is None or oldest > start:
+    print("(pmset 로그가 실행 시작 전부터 남아 있지 않다. 잠자기가 없었는지 확인하지 못했다)")
+elif not found:
     print("(해당 줄 없음)")
 ' "$START" "$END"

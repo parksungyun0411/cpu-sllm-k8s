@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# bash를 명시해야 pipefail이 켜져 파이프 앞쪽 명령(curl, helm template)의 실패가 드러난다.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   python:
     runs-on: ubuntu-latest

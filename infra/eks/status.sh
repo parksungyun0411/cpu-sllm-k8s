@@ -24,7 +24,7 @@ aws eks list-nodegroups --region "$REGION" --cluster-name "$CLUSTER" --query 'no
       --query 'nodegroup.[nodegroupName,status,scalingConfig.desiredSize,instanceTypes[0]]' --output text
   done
 if [[ -f "$EKS_KUBECONFIG" ]]; then
-  KUBECONFIG="$EKS_KUBECONFIG" kubectl get nodes -L node.kubernetes.io/instance-type 2>/dev/null || true
+  KUBECONFIG="$EKS_KUBECONFIG" kubectl get nodes -L node.kubernetes.io/instance-type || echo "노드 목록을 읽지 못했다."
 fi
 pid="$(cat "$STATE_DIR/watchdog.pid" 2>/dev/null || true)"
 if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then

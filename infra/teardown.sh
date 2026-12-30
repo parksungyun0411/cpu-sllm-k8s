@@ -15,6 +15,21 @@ if ! aws sts get-caller-identity >/dev/null; then
 fi
 elapsed_banner
 
+FAILED=0
+# remove <이름> <aws 인자...>: 원래 없던 것과 지우지 못한 것을 구분해 적는다.
+remove() {
+  local what="$1" err
+  shift
+  if err="$(aws "$@" 2>&1 >/dev/null)"; then
+    echo "지웠다: ${what}"
+  elif [[ "$err" == *NotFound* || "$err" == *NoSuchEntity* ]]; then
+    echo "이미 없다: ${what}"
+  else
+    echo "지우지 못했다: ${what}: ${err}" >&2
+    FAILED=1
+  fi
+}
+
 if out="$(aws eks describe-cluster --region "$REGION" --name "$CLUSTER" --query cluster.status --output text 2>&1)"; then
   echo "클러스터 ${CLUSTER} (${out})를 지운다."
   # 사용자의 kubeconfig(kind 등)를 건드리지 않게 임시 kubeconfig로 이 클러스터에만 붙는다.
@@ -24,9 +39,10 @@ if out="$(aws eks describe-cluster --region "$REGION" --name "$CLUSTER" --query 
   if aws eks update-kubeconfig --region "$REGION" --name "$CLUSTER" --kubeconfig "$KUBECONFIG" --alias "$CONTEXT_ALIAS" >/dev/null \
     && kubectl get --raw /readyz >/dev/null 2>&1; then
     # LoadBalancer 서비스나 PVC가 남아 있으면 ELB·EBS가 클러스터 삭제 뒤에도 남는다. 먼저 정리한다.
-    helm uninstall llm -n "$NAMESPACE" --wait 2>/dev/null || true
-    helm uninstall kps -n monitoring --wait 2>/dev/null || true
-    lbs="$(kubectl get svc -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' 2>/dev/null || true)"
+    # 여기서 실패해도 클러스터 삭제는 이어 간다. 남은 로드밸런서·볼륨은 끝의 확인에서 본다.
+    helm uninstall llm -n "$NAMESPACE" --wait || true
+    helm uninstall kps -n monitoring --wait || true
+    lbs="$(kubectl get svc -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' || true)"
     while read -r ns name; do
       if [[ -n "${name:-}" ]]; then kubectl -n "$ns" delete svc "$name" --wait=true || true; fi
     done <<<"$lbs"
@@ -43,10 +59,9 @@ else
 fi
 
 if [[ "${1:-}" == "--all" ]]; then
-  aws ecr delete-repository --region "$REGION" --repository-name "$ECR_REPO" --force >/dev/null 2>&1 || true
-  aws iam delete-role-policy --role-name "$ROLE_NAME" --policy-name deploy 2>/dev/null || true
-  aws iam delete-role --role-name "$ROLE_NAME" 2>/dev/null || true
-  echo "ECR 저장소(${ECR_REPO})와 IAM 역할(${ROLE_NAME})을 지웠다."
+  remove "ECR 저장소 ${ECR_REPO}" ecr delete-repository --region "$REGION" --repository-name "$ECR_REPO" --force
+  remove "IAM 역할 정책 ${ROLE_NAME}/deploy" iam delete-role-policy --role-name "$ROLE_NAME" --policy-name deploy
+  remove "IAM 역할 ${ROLE_NAME}" iam delete-role --role-name "$ROLE_NAME"
   echo "GitHub OIDC 공급자(token.actions.githubusercontent.com)는 다른 저장소가 쓸 수 있어 남긴다(과금 없음)."
   echo "GitHub 저장소의 secret AWS_ROLE_ARN도 남는다: gh secret delete AWS_ROLE_ARN --repo ${GITHUB_REPO}"
 fi
@@ -54,6 +69,17 @@ fi
 # 클러스터가 없어졌으니 켜짐 감시와 로컬 접속 정보를 정리한다.
 pid="$(cat "$STATE_DIR/watchdog.pid" 2>/dev/null || true)"
 if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
-rm -f "$STATE_FILE" "$EKS_KUBECONFIG" "$STATE_DIR/watchdog.pid"
-
+rm -f "$EKS_KUBECONFIG" "$STATE_DIR/watchdog.pid"
+# 남은 자원 확인이 eks-up이 적어 둔 VPC_ID를 쓴다. VPC_ID만 남기고, 확인을 통과한 뒤에 상태 파일을 지운다.
+if [[ -f "$STATE_FILE" ]]; then
+  tmp="$(mktemp)"
+  grep '^VPC_ID=' "$STATE_FILE" > "$tmp" || true
+  mv "$tmp" "$STATE_FILE"
+fi
 "$ROOT/infra/eks/leftovers.sh"
+rm -f "$STATE_FILE"
+
+if (( FAILED )); then
+  echo "지우지 못한 항목이 있다. 위의 '지우지 못했다' 줄을 보고 직접 지운다." >&2
+  exit 1
+fi

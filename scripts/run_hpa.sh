@@ -18,6 +18,11 @@ COOLDOWN="${COOLDOWN:-6m}"
 EXTRA_VALUES="${EXTRA_VALUES:-}"
 RUN_ID="${RUN_ID:-hpa-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUT="results/${RUN_ID}"
+# 수집기와 요약은 있는 CSV 뒤에 이어 쓴다. 이전 실행과 섞이지 않게 결과가 있는 폴더에는 돌리지 않는다.
+if [[ -e "${OUT}/conditions.md" ]] || compgen -G "${OUT}/*.csv" >/dev/null; then
+  echo "${OUT}에 이미 결과가 있다. 다른 RUN_ID를 쓰거나 폴더를 지운다." >&2
+  exit 1
+fi
 mkdir -p "$OUT"
 STARTED="$(date -u +%Y-%m-%dT%H:%M:%S)"
 
@@ -102,6 +107,11 @@ fi
 FAILED="$(grep -c '빈 값으로 기록' "${OUT}/collector.log" || true)"
 if [[ "$FAILED" != 0 ]]; then
   printf '\n- 답을 받지 못한 수집기 질의: %s건\n' "$FAILED" | tee -a "${OUT}/conditions.md"
+fi
+EMPTY="$(grep -c '빈 결과' "${OUT}/collector.log" || true)"
+if [[ "$EMPTY" != 0 ]]; then
+  printf '\n- Prometheus가 빈 결과를 준 질의: %s건(파드가 막 떠 지표가 없을 때도 생긴다)\n' "$EMPTY" \
+    | tee -a "${OUT}/conditions.md"
 fi
 kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp > "${OUT}/events.txt"
 if [[ "$K6_EXIT" != 0 ]]; then

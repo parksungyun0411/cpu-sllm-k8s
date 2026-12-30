@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from sllmbench import collect, k6csv, report
+from sllmbench import collect, k6csv, prom, report
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -215,6 +215,34 @@ def test_sample_leaves_blanks_when_prometheus_fails(monkeypatch, capsys, failure
     assert row["replicas_ready"] == 1
     assert math.isnan(row["cpu_cores"])
     assert capsys.readouterr().err.count(collect.kube.GAVE_UP) == 5
+
+
+def test_sample_logs_empty_prometheus_results(monkeypatch, capsys):
+    """200 응답에 결과가 없는 것도 실행 조건에서 세도록 로그에 남긴다. 묻는 데 실패한 것과는 구분한다."""
+    monkeypatch.setattr(collect.kube, "replica_status", lambda *a: {})
+    monkeypatch.setattr(collect.PromClient, "query", lambda self, promql: math.nan)
+    collect.sample(collect.PromClient("http://p:9090"), "llm", "x", "1m")
+    err = capsys.readouterr().err
+    assert err.count(prom.EMPTY) == 5
+    assert collect.kube.GAVE_UP not in err
+
+
+def test_k6_csv_without_requests_is_an_error(tmp_path):
+    path = tmp_path / "k6.csv"
+    path.write_text("metric_name,timestamp,metric_value\nvus,100,1\n")
+    with pytest.raises(ValueError, match="완료된 요청이 없다"):
+        k6csv.load(path)
+
+
+def test_scale_rejects_an_empty_watch(tmp_path):
+    """빈 watch 기록을 "HPA가 레플리카 수를 바꾸지 않았다"로 읽지 않는다."""
+    for name in ["hpa.txt", "pods.txt"]:
+        (tmp_path / name).write_text("")
+    args = ["--hpa-watch", str(tmp_path / "hpa.txt"), "--pods-watch", str(tmp_path / "pods.txt")]
+    args += ["--k6", str(FIXTURES / "synthetic_k6.csv"), "--out", str(tmp_path / "scale.csv")]
+    with pytest.raises(ValueError, match="기록이 없다"):
+        collect.main(["scale", *args])
+    assert not (tmp_path / "scale.csv").exists()
 
 
 def test_markdown_table_per_column_digits_and_counts():

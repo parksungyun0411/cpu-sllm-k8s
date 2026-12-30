@@ -11,6 +11,8 @@ import urllib.parse
 import urllib.request
 
 CONTAINER = "llama-server"
+# 200 응답인데 값이 없는 질의의 표시. 실험 스크립트가 수집기 로그에서 이 글자를 세어 실행 조건에 남긴다.
+EMPTY = "빈 결과"
 
 
 def _sel(namespace: str, deployment: str, container: bool = True) -> str:

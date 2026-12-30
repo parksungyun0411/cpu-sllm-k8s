@@ -21,7 +21,7 @@ echo "설정: 리전 ${REGION}, 클러스터 ${CLUSTER}, Kubernetes ${K8S_MINOR}
 elapsed_banner
 
 echo "1. 로컬 도구"
-for c in aws eksctl kubectl helm k6 uv gh python3 curl; do
+for c in aws eksctl kubectl helm k6 uv gh python3 curl lsof; do
   if command -v "$c" >/dev/null; then ok "$c"; else fail "$c 없음"; fi
 done
 if command -v aws >/dev/null; then
@@ -69,13 +69,20 @@ azs="$(aws ec2 describe-instance-type-offerings --region "$REGION" --location-ty
 naz="$(wc -w <<<"$azs" | tr -d ' ')"
 if (( naz >= 2 )); then ok "${INSTANCE_TYPE} 제공 영역: ${azs}"; else fail "${INSTANCE_TYPE}를 제공하는 영역이 ${naz}개다(EKS는 2개 이상 필요): ${azs}"; fi
 vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$INSTANCE_TYPE" \
-  --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>/dev/null || echo 0)"
+  --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>/dev/null || true)"
+[[ "$vcpu" =~ ^[0-9]+$ ]] || vcpu=0
 need=$(( vcpu * NODE_MAX ))
 # Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances
 quota="$(aws service-quotas get-service-quota --region "$REGION" --service-code ec2 --quota-code L-1216C47A \
   --query 'Quota.Value' --output text 2>/dev/null || true)"
-if [[ -z "$quota" || "$quota" == None ]]; then
+# 이 클러스터의 노드는 필요한 양(최대 노드 수)에 이미 들어 있어 사용량에서 뺀다. 빼지 않으면 eks-up을 다시 돌릴 때 막힌다.
+if (( need == 0 )); then
+  fail "${INSTANCE_TYPE}의 vCPU 수를 읽지 못해 한도와 견줄 수 없다"
+elif [[ -z "$quota" || "$quota" == None ]]; then
   fail "vCPU 한도(L-1216C47A)를 읽지 못했다. 콘솔 Service Quotas > Amazon EC2 > 'Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances'에서 ${need} 이상인지 확인한다."
+elif ! instances="$(aws ec2 describe-instances --region "$REGION" --filters Name=instance-state-name,Values=pending,running \
+  --query "Reservations[].Instances[].[InstanceType, Tags[?Key=='eks:cluster-name'].Value | [0]]" --output text 2>&1)"; then
+  fail "실행 중인 인스턴스를 읽지 못해 사용 중인 vCPU를 알 수 없다: ${instances}"
 else
   # 같은 한도를 쓰는 표준 계열(A·C·D·H·I·M·R·T·Z) 인스턴스의 vCPU를 인스턴스 타입 기본값으로 더한다.
   used=0
@@ -83,8 +90,7 @@ else
     [[ -n "${t:-}" && "$t" =~ ^[acdhimrtz] ]] || continue
     v="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$t" --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text)"
     used=$(( used + n * v ))
-  done < <(aws ec2 describe-instances --region "$REGION" --filters Name=instance-state-name,Values=pending,running \
-    --query 'Reservations[].Instances[].InstanceType' --output text | tr '\t' '\n' | sed '/^$/d' | sort | uniq -c)
+  done < <(awk -F'\t' -v own="$CLUSTER" 'NF && $2 != own {print $1}' <<<"$instances" | sort | uniq -c)
   quota="${quota%.*}"
   if (( quota - used >= need )); then
     ok "vCPU 한도 ${quota}, 사용 중 ${used}, 필요 ${need} (${INSTANCE_TYPE} ${vcpu} vCPU × ${NODE_MAX}대)"
@@ -104,8 +110,10 @@ fi
 ms="$(aws eks describe-addon-versions --region "$REGION" --addon-name metrics-server --kubernetes-version "$K8S_MINOR" \
   --query 'addons[0].addonVersions[0].addonVersion' --output text 2>/dev/null || true)"
 if [[ -n "$ms" && "$ms" != None ]]; then ok "metrics-server 애드온 ${ms}"; else fail "EKS ${K8S_MINOR}용 metrics-server 애드온을 찾지 못했다"; fi
-if aws eks describe-cluster --region "$REGION" --name "$CLUSTER" >/dev/null 2>&1; then
+if out="$(aws eks describe-cluster --region "$REGION" --name "$CLUSTER" 2>&1)"; then
   warn "클러스터(${CLUSTER})가 이미 있다. make eks-up은 새로 만들지 않고 이어서 쓴다."
+elif [[ "$out" != *ResourceNotFoundException* ]]; then
+  fail "클러스터 상태를 읽지 못했다: ${out}"
 fi
 
 echo "5. 예산 알림"

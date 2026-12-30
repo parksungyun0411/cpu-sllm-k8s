@@ -22,6 +22,11 @@ PROM_URL="${PROM_URL:-http://localhost:9090}"
 EXTRA_VALUES="${EXTRA_VALUES:-}"
 RUN_ID="${RUN_ID:-grid-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUT="results/${RUN_ID}"
+# 수집기와 요약은 있는 CSV 뒤에 이어 쓴다. 이전 실행과 섞이지 않게 결과가 있는 폴더에는 돌리지 않는다.
+if [[ -e "${OUT}/conditions.md" ]] || compgen -G "${OUT}/*.csv" >/dev/null; then
+  echo "${OUT}에 이미 결과가 있다. 다른 RUN_ID를 쓰거나 폴더를 지운다." >&2
+  exit 1
+fi
 mkdir -p "$OUT"
 STARTED="$(date -u +%Y-%m-%dT%H:%M:%S)"
 
@@ -63,6 +68,11 @@ for t in $THREADS; do
     kubectl -n "$NAMESPACE" port-forward "svc/${DEPLOY}" 8080:8080 >/dev/null 2>&1 &
     PF_PID=$!
     sleep 3
+    # 8080을 다른 프로세스가 쓰고 있으면 port-forward만 실패하고 부하는 그쪽으로 간다.
+    if ! kill -0 "$PF_PID" 2>/dev/null; then
+      echo "${cell}: port-forward가 붙지 못했다. 로컬 포트 8080을 다른 프로세스가 쓰는지 확인한다." >&2
+      exit 1
+    fi
 
     uv run sllmbench-collect poll --namespace "$NAMESPACE" --deployment "$DEPLOY" \
       --prom-url "$PROM_URL" --out "${OUT}/${cell}-cluster.csv" 2> "${OUT}/${cell}-collector.log" &
@@ -80,6 +90,11 @@ for t in $THREADS; do
     failed="$(grep -c '빈 값으로 기록' "${OUT}/${cell}-collector.log" || true)"
     if [[ "$failed" != 0 ]]; then
       printf '\n- %s: 답을 받지 못한 수집기 질의: %s건\n' "$cell" "$failed" | tee -a "${OUT}/conditions.md"
+    fi
+    empty="$(grep -c '빈 결과' "${OUT}/${cell}-collector.log" || true)"
+    if [[ "$empty" != 0 ]]; then
+      printf '\n- %s: Prometheus가 빈 결과를 준 질의: %s건(파드가 막 떠 지표가 없을 때도 생긴다)\n' "$cell" "$empty" \
+        | tee -a "${OUT}/conditions.md"
     fi
 
     uv run sllmbench-collect summarize --threads "$t" --cpu-limit "$l" --qos "$QOS" \

@@ -21,7 +21,10 @@ def load(path: str | Path) -> pd.DataFrame:
     df = pd.read_csv(path, usecols=["metric_name", "timestamp", "metric_value"])
     df["timestamp"] = pd.to_numeric(df["timestamp"], errors="coerce")
     df["metric_value"] = pd.to_numeric(df["metric_value"], errors="coerce")
-    return df.dropna(subset=["timestamp", "metric_value"])
+    df = df.dropna(subset=["timestamp", "metric_value"])
+    if not (df["metric_name"] == DURATION).any():
+        raise ValueError(f"{path}에 완료된 요청이 없다")
+    return df
 
 
 def _p95(values: pd.Series) -> float:
