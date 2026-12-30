@@ -58,7 +58,11 @@ def bucket_stats(df: pd.DataFrame, interval_s: int = 15) -> pd.DataFrame:
 
 
 def run_stats(df: pd.DataFrame) -> dict:
-    """실행 전체 한 줄 요약. 처리량은 첫 완료부터 마지막 완료까지의 시간으로 나눈다."""
+    """실행 전체 한 줄 요약.
+
+    처리량은 요청 완료만이 아니라 k6가 남긴 모든 지표의 첫 시각부터 마지막 시각까지,
+    곧 실행 시간 전체로 나눈다.
+    """
     dur = df.loc[df["metric_name"] == DURATION, "metric_value"]
     failed = df.loc[df["metric_name"] == FAILED, "metric_value"]
     tokens = df.loc[df["metric_name"] == TOKENS, "metric_value"].sum()

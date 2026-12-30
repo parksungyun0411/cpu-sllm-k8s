@@ -19,6 +19,7 @@ EXTRA_VALUES="${EXTRA_VALUES:-}"
 RUN_ID="${RUN_ID:-hpa-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUT="results/${RUN_ID}"
 mkdir -p "$OUT"
+STARTED="$(date -u +%Y-%m-%dT%H:%M:%S)"
 
 values=(-f experiments/values-hpa.yaml)
 for f in $EXTRA_VALUES; do values+=(-f "$f"); done
@@ -84,12 +85,17 @@ until kubectl -n "$NAMESPACE" exec k6 -- test -f /work/exit-code 2>/dev/null; do
   fi
   sleep 30
 done
-echo "k6 종료 코드: $(kubectl -n "$NAMESPACE" exec k6 -- cat /work/exit-code)"
+K6_EXIT="$(kubectl -n "$NAMESPACE" exec k6 -- cat /work/exit-code)"
+printf '\n- k6 종료 코드: %s\n' "$K6_EXIT" | tee -a "${OUT}/conditions.md"
 kubectl -n "$NAMESPACE" cp k6:/work/k6.csv "${OUT}/k6.csv"
 kubectl -n "$NAMESPACE" cp k6:/work/summary.json "${OUT}/k6-summary.json"
 kubectl -n "$NAMESPACE" delete pod k6
 kill "${PIDS[@]}" 2>/dev/null || true
 kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp > "${OUT}/events.txt"
+if [[ "$K6_EXIT" != 0 ]]; then
+  echo "k6가 종료 코드 ${K6_EXIT}로 끝났다. 원자료만 ${OUT}에 두고 요약은 만들지 않는다." >&2
+  exit 1
+fi
 
 uv run sllmbench-collect timeline --cluster "${OUT}/cluster.csv" --k6 "${OUT}/k6.csv" \
   --out "${OUT}/timeline.csv"
@@ -99,3 +105,4 @@ uv run sllmbench-collect steps --cluster "${OUT}/cluster.csv" --k6 "${OUT}/k6.cs
 uv run sllmbench-collect scale --hpa-watch "${OUT}/hpa-watch.txt" --pods-watch "${OUT}/pods-watch.txt" \
   --k6 "${OUT}/k6.csv" --out "${OUT}/scale.csv"
 echo "리포트: uv run sllmbench-report --timeline ${OUT}/timeline.csv --steps ${OUT}/steps.csv --scale ${OUT}/scale.csv --conditions ${OUT}/conditions.md --out reports/${RUN_ID}"
+echo "잠자기 기록(macOS): scripts/host_power.sh ${STARTED} $(date -u +%Y-%m-%dT%H:%M:%S) > reports/${RUN_ID}/host-power.txt"

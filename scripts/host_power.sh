@@ -2,7 +2,7 @@
 # macOS 호스트가 실행 구간에 잠자기에 들어가지 않았는지 남긴다. 잠자기에 들어가면 VM과 k6가 함께 멈춰
 # 지연·HPA 반응에 멈춘 시간이 섞인다. pmset -g log에서 시작 1시간 전부터 끝까지의
 # Sleep·Wake·DarkWake·ThermalEvent 줄을 뽑는다(Wake Requests 줄은 뺀다).
-#   scripts/host_power.sh 2026-10-14T05:55:00 2026-10-14T06:19:30 > reports/<run-id>/host-power.txt
+#   scripts/host_power.sh 2026-10-14T05:55:37 2026-10-14T06:19:19 > reports/<run-id>/host-power.txt
 set -euo pipefail
 
 START="${1:?실행 시작 시각(UTC, ISO 8601)}"

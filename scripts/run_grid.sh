@@ -23,6 +23,7 @@ EXTRA_VALUES="${EXTRA_VALUES:-}"
 RUN_ID="${RUN_ID:-grid-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUT="results/${RUN_ID}"
 mkdir -p "$OUT"
+STARTED="$(date -u +%Y-%m-%dT%H:%M:%S)"
 
 values=()
 for f in $EXTRA_VALUES; do values+=(-f "$f"); done
@@ -79,3 +80,4 @@ done
 
 echo "결과: ${OUT}/grid.csv"
 echo "리포트: uv run sllmbench-report --grid ${OUT}/grid.csv --conditions ${OUT}/conditions.md --out reports/${RUN_ID}"
+echo "잠자기 기록(macOS): scripts/host_power.sh ${STARTED} $(date -u +%Y-%m-%dT%H:%M:%S) > reports/${RUN_ID}/host-power.txt"
