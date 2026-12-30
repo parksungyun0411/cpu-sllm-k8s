@@ -15,6 +15,7 @@ import math
 import re
 import sys
 import time
+from http.client import HTTPException
 from pathlib import Path
 
 import pandas as pd
@@ -104,13 +105,13 @@ def parse_duration(text: str) -> float:
 
 
 def sample(prom: PromClient, namespace: str, deployment: str, window: str) -> dict:
-    row = {"timestamp": time.time()}
-    row.update(kube.replica_status(namespace, deployment))
+    # kubectl을 다시 시도하면 몇 초가 걸리므로, 시각은 Prometheus에 묻기 직전에 찍는다.
+    row = kube.replica_status(namespace, deployment) | {"timestamp": time.time()}
     for name, q in queries(namespace, deployment, window).items():
         try:
             row[name] = prom.query(q)
-        except OSError as exc:
-            print(f"prometheus 질의 실패 ({name}): {exc}", file=sys.stderr)
+        except (OSError, HTTPException, ValueError) as exc:
+            print(f"prometheus 질의 실패 ({name}), {kube.GAVE_UP}: {exc!r}", file=sys.stderr)
             row[name] = math.nan
     return row
 

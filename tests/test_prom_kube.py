@@ -79,16 +79,72 @@ def test_parse_deployment_and_hpa():
     assert kube.parse_hpa({"status": {"desiredReplicas": 4}}) == {"hpa_desired": 4}
 
 
-def test_replica_status_without_hpa(monkeypatch):
-    def fake(*args):
-        if "hpa" in args:
-            raise subprocess.CalledProcessError(1, "kubectl")
-        return {"spec": {"replicas": 1}, "status": {"readyReplicas": 1}}
+DEPLOYMENT = json.dumps({"spec": {"replicas": 2}, "status": {"readyReplicas": 1}})
+HPA = json.dumps({"status": {"desiredReplicas": 3}})
+REFUSED = subprocess.CalledProcessError(1, "kubectl", stderr="connection refused\n")
 
-    monkeypatch.setattr(kube, "_kubectl_json", fake)
+
+@pytest.fixture
+def kubectl(monkeypatch):
+    """kubectl이 주어진 순서대로 답하게 한다. 글자는 stdout이고 예외는 그대로 던진다."""
+
+    def use(*answers):
+        left = list(answers)
+
+        def run(cmd, **kwargs):
+            answer = left.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return subprocess.CompletedProcess(cmd, 0, stdout=answer, stderr="")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        return left
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    return use
+
+
+def test_replica_status_without_hpa(kubectl, capsys):
+    """--ignore-not-found를 준 kubectl은 객체가 없으면 아무것도 찍지 않고 0으로 끝난다."""
+    kubectl(DEPLOYMENT, "")
+    row = kube.replica_status("llm", "x")
+    assert (row["replicas_desired"], row["replicas_ready"]) == (2, 1)
+    assert math.isnan(row["hpa_desired"])
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    "failure", [REFUSED, subprocess.TimeoutExpired("kubectl", 10), '{"spec": {"repl']
+)
+def test_replica_status_retries_a_failed_kubectl(kubectl, capsys, failure):
+    left = kubectl(failure, DEPLOYMENT, failure, HPA)
+    assert kube.replica_status("llm", "x") == {
+        "replicas_desired": 2,
+        "replicas_ready": 1,
+        "hpa_desired": 3,
+    }
+    assert left == []
+    err = capsys.readouterr().err
+    assert err.count("다시 시도") == 2
+    assert kube.GAVE_UP not in err
+
+
+def test_replica_status_leaves_blanks_when_kubectl_keeps_failing(kubectl, capsys):
+    kubectl(*[REFUSED] * kube.ATTEMPTS)
+    row = kube.replica_status("llm", "x")
+    assert set(row) == {"replicas_desired", "replicas_ready", "hpa_desired"}
+    assert all(math.isnan(v) for v in row.values())
+    err = capsys.readouterr().err
+    assert err.count(kube.GAVE_UP) == 1
+    assert "connection refused" in err
+
+
+def test_failed_hpa_query_is_not_taken_for_a_missing_hpa(kubectl, capsys):
+    kubectl(DEPLOYMENT, *[REFUSED] * kube.ATTEMPTS)
     row = kube.replica_status("llm", "x")
     assert row["replicas_ready"] == 1
     assert math.isnan(row["hpa_desired"])
+    assert kube.GAVE_UP in capsys.readouterr().err
 
 
 def _at(hour: int, minute: int, second: int) -> float:

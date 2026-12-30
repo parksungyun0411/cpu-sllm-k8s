@@ -51,7 +51,7 @@ kubectl -n "$NAMESPACE" create configmap k6-scripts \
   --dry-run=client -o yaml | kubectl apply -f -
 
 uv run sllmbench-collect poll --namespace "$NAMESPACE" --deployment "$DEPLOY" \
-  --prom-url "$PROM_URL" --out "${OUT}/cluster.csv" &
+  --prom-url "$PROM_URL" --out "${OUT}/cluster.csv" 2> "${OUT}/collector.log" &
 PIDS=($!)
 # 15초 샘플로는 파드가 Ready가 되는 시각을 잡을 수 없어, HPA와 파드의 상태 변화를 watch로 따로 남긴다.
 kubectl -n "$NAMESPACE" get hpa "$DEPLOY" --watch --no-headers \
@@ -90,10 +90,27 @@ printf '\n- k6 종료 코드: %s\n' "$K6_EXIT" | tee -a "${OUT}/conditions.md"
 kubectl -n "$NAMESPACE" cp k6:/work/k6.csv "${OUT}/k6.csv"
 kubectl -n "$NAMESPACE" cp k6:/work/summary.json "${OUT}/k6-summary.json"
 kubectl -n "$NAMESPACE" delete pod k6
-kill "${PIDS[@]}" 2>/dev/null || true
+# kill은 이미 끝난 프로세스에 실패한다. 부하보다 먼저 멈춘 기록이 있으면 남긴다.
+NAMES=(수집기 "HPA watch" "파드 watch")
+STOPPED=""
+for i in "${!PIDS[@]}"; do
+  kill "${PIDS[$i]}" 2>/dev/null || STOPPED+="${STOPPED:+, }${NAMES[$i]}"
+done
+if [[ -n "$STOPPED" ]]; then
+  printf '\n- 부하가 끝나기 전에 멈춘 기록: %s\n' "$STOPPED" | tee -a "${OUT}/conditions.md"
+fi
+FAILED="$(grep -c '빈 값으로 기록' "${OUT}/collector.log" || true)"
+if [[ "$FAILED" != 0 ]]; then
+  printf '\n- 답을 받지 못한 수집기 질의: %s건\n' "$FAILED" | tee -a "${OUT}/conditions.md"
+fi
 kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp > "${OUT}/events.txt"
 if [[ "$K6_EXIT" != 0 ]]; then
   echo "k6가 종료 코드 ${K6_EXIT}로 끝났다. 원자료만 ${OUT}에 두고 요약은 만들지 않는다." >&2
+  exit 1
+fi
+if [[ -n "$STOPPED" ]]; then
+  echo "${STOPPED} 기록이 도중에 끊겼다. 원자료만 ${OUT}에 두고 요약은 만들지 않는다." >&2
+  cat "${OUT}/collector.log" >&2
   exit 1
 fi
 

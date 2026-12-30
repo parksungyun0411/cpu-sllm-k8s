@@ -1,4 +1,5 @@
 import csv
+import http.client
 import math
 from pathlib import Path
 
@@ -196,6 +197,24 @@ def test_poll_writes_rows(tmp_path, monkeypatch):
     out = tmp_path / "cluster.csv"
     collect.main(["poll", "--duration", "10", "--out", str(out)])
     assert len(pd.read_csv(out)) == 3
+
+
+@pytest.mark.parametrize(
+    "failure", [ConnectionRefusedError(), http.client.IncompleteRead(b""), ValueError("not JSON")]
+)
+def test_sample_leaves_blanks_when_prometheus_fails(monkeypatch, capsys, failure):
+    replicas = {"replicas_desired": 1, "replicas_ready": 1, "hpa_desired": 1}
+    monkeypatch.setattr(collect.kube, "replica_status", lambda *a: replicas)
+
+    def query(self, promql):
+        raise failure
+
+    monkeypatch.setattr(collect.PromClient, "query", query)
+    row = collect.sample(collect.PromClient("http://p:9090"), "llm", "x", "1m")
+    assert set(row) == set(collect.CLUSTER_COLUMNS)
+    assert row["replicas_ready"] == 1
+    assert math.isnan(row["cpu_cores"])
+    assert capsys.readouterr().err.count(collect.kube.GAVE_UP) == 5
 
 
 def test_markdown_table_per_column_digits_and_counts():

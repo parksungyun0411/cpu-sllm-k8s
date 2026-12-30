@@ -65,13 +65,22 @@ for t in $THREADS; do
     sleep 3
 
     uv run sllmbench-collect poll --namespace "$NAMESPACE" --deployment "$DEPLOY" \
-      --prom-url "$PROM_URL" --out "${OUT}/${cell}-cluster.csv" &
+      --prom-url "$PROM_URL" --out "${OUT}/${cell}-cluster.csv" 2> "${OUT}/${cell}-collector.log" &
     POLL_PID=$!
     k6 run -q -e BASE_URL=http://localhost:8080 -e VUS="$VUS" -e DURATION="$DURATION" \
       -e SUMMARY_OUT="${OUT}/${cell}-k6-summary.json" \
       --out csv="${OUT}/${cell}-k6.csv" load/k6/constant.js
-    kill "$POLL_PID" 2>/dev/null || true
+    # kill은 이미 끝난 프로세스에 실패한다. 수집기가 먼저 멈췄으면 남은 샘플만으로 요약하지 않는다.
+    if ! kill "$POLL_PID" 2>/dev/null; then
+      printf '\n- %s: 부하가 끝나기 전에 멈춘 기록: 수집기\n' "$cell" | tee -a "${OUT}/conditions.md" >&2
+      cat "${OUT}/${cell}-collector.log" >&2
+      exit 1
+    fi
     wait "$POLL_PID" 2>/dev/null || true
+    failed="$(grep -c '빈 값으로 기록' "${OUT}/${cell}-collector.log" || true)"
+    if [[ "$failed" != 0 ]]; then
+      printf '\n- %s: 답을 받지 못한 수집기 질의: %s건\n' "$cell" "$failed" | tee -a "${OUT}/conditions.md"
+    fi
 
     uv run sllmbench-collect summarize --threads "$t" --cpu-limit "$l" --qos "$QOS" \
       --cluster "${OUT}/${cell}-cluster.csv" --k6 "${OUT}/${cell}-k6.csv" --out "${OUT}/grid.csv"

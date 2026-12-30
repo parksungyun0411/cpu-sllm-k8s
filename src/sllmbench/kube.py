@@ -5,14 +5,38 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+import sys
+import time
 from datetime import UTC, datetime
+
+ATTEMPTS = 3
+TIMEOUT_S = 10
+# 끝내 답을 받지 못한 질의의 표시. 실험 스크립트가 수집기 로그에서 이 글자를 세어 실행 조건에 남긴다.
+GAVE_UP = "빈 값으로 기록"
+
+
+class KubectlError(Exception):
+    """다시 시도해도 kubectl이 답을 주지 않았다."""
 
 
 def _kubectl_json(*args: str) -> dict:
-    out = subprocess.run(
-        ["kubectl", *args, "-o", "json"], check=True, capture_output=True, text=True
-    ).stdout
-    return json.loads(out)
+    """객체를 읽는다. --ignore-not-found를 준 객체가 없으면 빈 dict를 낸다."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            out = subprocess.run(
+                ["kubectl", *args, "-o", "json"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT_S,
+            ).stdout
+            return json.loads(out) if out.strip() else {}
+        except (subprocess.SubprocessError, ValueError) as exc:
+            reason = (getattr(exc, "stderr", None) or str(exc)).strip()
+        if attempt < ATTEMPTS:
+            print(f"kubectl 실패, 다시 시도 ({attempt}/{ATTEMPTS}): {reason}", file=sys.stderr)
+            time.sleep(1)
+    raise KubectlError(reason)
 
 
 def parse_deployment(obj: dict) -> dict:
@@ -29,12 +53,14 @@ def parse_hpa(obj: dict) -> dict:
 
 
 def replica_status(namespace: str, deployment: str) -> dict:
-    row = parse_deployment(_kubectl_json("-n", namespace, "get", "deployment", deployment))
+    row = dict.fromkeys(("replicas_desired", "replicas_ready", "hpa_desired"), math.nan)
+    get = ("-n", namespace, "get")
     try:
-        row.update(parse_hpa(_kubectl_json("-n", namespace, "get", "hpa", deployment)))
-    except subprocess.CalledProcessError:
-        # HPA를 끈 격자 실험에서는 HPA 객체가 없다.
-        row["hpa_desired"] = math.nan
+        row.update(parse_deployment(_kubectl_json(*get, "deployment", deployment)))
+        # HPA를 끈 격자 실험에서는 HPA 객체가 없다. 없는 것과 묻는 데 실패한 것을 구분한다.
+        row.update(parse_hpa(_kubectl_json(*get, "hpa", deployment, "--ignore-not-found")))
+    except KubectlError as exc:
+        print(f"kubectl 실패, {GAVE_UP}: {exc}", file=sys.stderr)
     return row
 
 
