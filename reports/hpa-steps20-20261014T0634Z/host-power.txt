@@ -1,7 +1,8 @@
 # 호스트 전원 상태 (pmset -g log 발췌)
 
 hw.model: Mac16,13
-실행 구간(UTC): 2026-10-14T06:38:34 ~ 2026-10-14T07:02:20
+실행 구간(UTC): 2026-10-14T06:38:34 ~ 2026-10-14T07:02:24
+구간 정정(2026-12-30): 처음 기록은 06:38:34 ~ 07:02:20(host_power.sh에 인자로 준 시각)이었다. 시작은 REPORT.md의 조건 기록 시각과 같아 그대로 두고, 끝은 실행 스크립트가 마지막으로 쓴 scale.csv의 로컬 수정 시각으로 고쳤다(k6의 마지막 기록은 07:01:25, 수집기의 마지막 샘플은 07:02:12). 아래 발췌는 처음 구간으로 뽑은 출력 그대로다. 발췌가 덮지 않는 마지막 4초는 부하가 끝난 뒤 요약을 만들던 때다.
 발췌 범위: 실행 시작 1시간 전부터 끝까지의 Sleep·Wake·DarkWake·ThermalEvent 줄, Wake Requests 제외 (시각은 기록 그대로)
 
 2026-10-14 14:43:43 +0900 DarkWake DarkWake from Deep Idle [CDNPB] : due to NUB.SPMI0.SW3 nub-spmi0.0x02 rtc/Maintenance Using AC (Charge:80%) 51 secs

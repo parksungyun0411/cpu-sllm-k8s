@@ -13,6 +13,7 @@ reports/
 ```
 
 - `host-power.txt`: 실행 구간 앞뒤의 macOS 잠자기·깨어남 기록. `scripts/host_power.sh <시작 UTC> <끝 UTC>`가 `pmset -g log`에서 뽑는다. 실행 중 호스트가 멈추지 않았음을 확인하는 근거로 둔다.
+  실험 스크립트가 끝에 실제 시작·끝 시각을 넣은 명령을 출력한다. 2026-10-14 실행 다섯 개는 이 출력을 넣기 전이라 시각을 따로 적어 넣었고, 실제와 어긋난 값을 2026-12-30에 고쳤다(각 파일의 "구간 정정").
 - 원자료(k6 CSV, 수집기 CSV, watch 기록)는 `results/<run-id>/`에 쌓이고 커밋하지 않는다.
 - 요약 CSV는 리포트를 만든 뒤 `results/<run-id>/`에서 이 폴더로 그대로 복사한다. `sllmbench-report`에 넣으면 `REPORT.md`의 표가 다시 나온다.
 - 실행 조건(클러스터·노드·이미지·VM 크기·배포 값·실험 입력)은 실험 스크립트가 `scripts/run_conditions.sh`로
