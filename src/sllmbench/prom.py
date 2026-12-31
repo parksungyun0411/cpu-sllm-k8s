@@ -45,11 +45,8 @@ def parse_scalar(payload: dict) -> float:
     """instant query 응답에서 첫 값을 꺼낸다. 결과가 없거나 NaN이면 nan."""
     if payload.get("status") != "success":
         return math.nan
-    result = payload.get("data", {}).get("result", [])
-    if not result:
-        return math.nan
     try:
-        return float(result[0]["value"][1])
+        return float(payload["data"]["result"][0]["value"][1])
     except (KeyError, IndexError, TypeError, ValueError):
         return math.nan
 

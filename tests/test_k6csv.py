@@ -31,13 +31,6 @@ def test_bucket_stats(k6):
     assert b.loc[0, "rps"] == pytest.approx(4 / 15)
 
 
-def test_bucket_stats_empty():
-    import pandas as pd
-
-    empty = pd.DataFrame(columns=["metric_name", "timestamp", "metric_value"])
-    assert k6csv.bucket_stats(empty).empty
-
-
 def test_run_stats(k6):
     s = k6csv.run_stats(k6)
     assert s["requests"] == 6

@@ -139,8 +139,6 @@ def poll(args: argparse.Namespace) -> None:
 def build_timeline(cluster: pd.DataFrame, k6: pd.DataFrame, interval_s: int) -> pd.DataFrame:
     """k6 구간 통계에 그 구간 시작 시점 이전의 가장 가까운 클러스터 샘플을 붙인다."""
     buckets = k6csv.bucket_stats(k6, interval_s)
-    if buckets.empty:
-        return pd.DataFrame(columns=TIMELINE_COLUMNS)
     cluster = cluster.sort_values("timestamp").astype({"timestamp": "float64"})
     buckets = buckets.sort_values("timestamp").astype({"timestamp": "float64"})
     merged = pd.merge_asof(
@@ -248,7 +246,10 @@ def build_scale(events: list[dict], pods: dict[str, dict], t0: float) -> pd.Data
             unused = [pod for pod in unused if pod not in new]
             if len(new) == added:
                 row["pod_created_s"] = max(pod["created"] for pod in new) - ev["timestamp"]
-                row["pod_ready_s"] = max(pod["ready"] for pod in new) - ev["timestamp"]
+                # max()는 nan을 건너뛰기도 한다. 하나라도 Ready가 되지 않았으면 비워 둔다.
+                ready = [pod["ready"] for pod in new]
+                if not any(math.isnan(at) for at in ready):
+                    row["pod_ready_s"] = max(ready) - ev["timestamp"]
         rows.append(row)
     return pd.DataFrame(rows, columns=SCALE_COLUMNS)
 

@@ -35,6 +35,7 @@ def test_queries_select_namespace_pod_and_container():
         ({"status": "success", "data": {"result": [{"value": [1, "0.25"]}]}}, 0.25),
         ({"status": "success", "data": {"result": []}}, math.nan),
         ({"status": "error"}, math.nan),
+        ({"status": "error", "data": {"result": [{"value": [1, "0.25"]}]}}, math.nan),
         ({"status": "success", "data": {"result": [{"value": [1, "NaN"]}]}}, math.nan),
     ],
 )
@@ -69,6 +70,8 @@ def test_prom_client_builds_query_url(monkeypatch):
     assert prom.PromClient("http://p:9090/").query("up", at=10) == 3.0
     assert seen["url"].startswith("http://p:9090/api/v1/query?query=up")
     assert "time=10.000" in seen["url"]
+    prom.PromClient("http://p:9090/").query("up")
+    assert seen["url"].endswith("?query=up")
 
 
 def test_parse_deployment_and_hpa():
@@ -135,6 +138,7 @@ def test_replica_status_leaves_blanks_when_kubectl_keeps_failing(kubectl, capsys
     assert set(row) == {"replicas_desired", "replicas_ready", "hpa_desired"}
     assert all(math.isnan(v) for v in row.values())
     err = capsys.readouterr().err
+    assert err.count("다시 시도") == kube.ATTEMPTS - 1
     assert err.count(kube.GAVE_UP) == 1
     assert "connection refused" in err
 
@@ -157,7 +161,9 @@ HPA_WATCH = """\
 2026-10-14T05:00:30Z   2
 2026-10-14T05:00:30Z   2
 2026-10-14T05:01:00Z   3
+2026-10-14T05:01:00Z   <none>
 2026-10-14T05:09:00Z   2
+2026-10-14T05:0
 """
 
 PODS_WATCH = """\
@@ -166,7 +172,9 @@ llm-b   2026-10-14T05:00:30Z   <none>   <none>
 llm-b   2026-10-14T05:00:30Z   False    2026-10-14T05:00:31Z
 llm-b   2026-10-14T05:00:30Z   True     2026-10-14T05:00:42Z
 llm-b   2026-10-14T05:00:30Z   False    2026-10-14T05:09:01Z
+llm-b   2026-10-14T05:00:30Z   True     2026-10-14T05:09:30Z
 llm-c   2026-10-14T05:00:59Z   False    2026-10-14T05:01:00Z
+llm-d   2026-10-14T05:0
 """
 
 
@@ -177,6 +185,18 @@ def test_parse_hpa_watch_keeps_only_rescales():
         {"timestamp": _at(5, 9, 0), "from_replicas": 3, "to_replicas": 2},
     ]
     assert kube.parse_hpa_watch("") == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "2026-10-14T05:00:30Z 3",  # 시각이 그대로면 HPA가 스케일한 것이 아니다.
+        "2026-10-14T05:01:00Z 2",
+        "<none> 1",
+    ],
+)
+def test_parse_hpa_watch_needs_a_new_time_and_a_new_count(line):
+    assert kube.parse_hpa_watch(f"2026-10-14T05:00:30Z 2\n{line}\n") == []
 
 
 def test_parse_pods_watch_takes_first_ready_time():

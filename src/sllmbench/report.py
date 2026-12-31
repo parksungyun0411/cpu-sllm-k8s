@@ -92,7 +92,7 @@ def heatmap(pivot: pd.DataFrame, title: str, unit: str, path: Path, digits: int 
     ax.set_title(title, color=INK, fontsize=11, loc="left")
     vmax = pd.Series(pivot.values.ravel()).max()
     for (i, j), v in pd.DataFrame(pivot.values).stack().items():
-        dark = pd.notna(vmax) and vmax and v > vmax * 0.6
+        dark = v > vmax * 0.6
         ax.text(
             j,
             i,
@@ -157,7 +157,7 @@ def timeline_figure(tl: pd.DataFrame, path: Path) -> None:
     fig, axes = plt.subplots(len(panels), 1, figsize=(9, 2.0 * len(panels)), sharex=True)
     for ax, (unit, series) in zip(axes, panels):
         for col, label, ls in series:
-            if col in tl and tl[col].notna().any():
+            if tl[col].notna().any():
                 ax.plot(
                     x,
                     tl[col],

@@ -28,7 +28,7 @@ def load(path: str | Path) -> pd.DataFrame:
 
 
 def _p95(values: pd.Series) -> float:
-    return float(values.quantile(0.95)) if len(values) else float("nan")
+    return float(values.quantile(0.95))
 
 
 def window_stats(df: pd.DataFrame, seconds: float) -> dict:
@@ -40,7 +40,7 @@ def window_stats(df: pd.DataFrame, seconds: float) -> dict:
         "requests": len(dur),
         "dropped": int(df.loc[df["metric_name"] == DROPPED, "metric_value"].sum()),
         "rps": len(dur) / seconds,
-        "error_rate": float(failed.mean()) if len(failed) else float("nan"),
+        "error_rate": float(failed.mean()),
         "p95_ms": _p95(dur),
         "tokens_per_s": tokens / seconds,
     }
@@ -48,10 +48,6 @@ def window_stats(df: pd.DataFrame, seconds: float) -> dict:
 
 def bucket_stats(df: pd.DataFrame, interval_s: int = 15) -> pd.DataFrame:
     """완료 시각 기준 interval_s 초 구간마다 요청 수·오류율·p95·생성 토큰 처리량을 낸다."""
-    if df.empty:
-        return pd.DataFrame(
-            columns=["timestamp", "requests", "rps", "error_rate", "p95_ms", "tokens_per_s"]
-        )
     start = int(df["timestamp"].min())
     df = df.assign(bucket=((df["timestamp"] - start) // interval_s).astype(int))
     rows = []
@@ -70,11 +66,11 @@ def run_stats(df: pd.DataFrame) -> dict:
     failed = df.loc[df["metric_name"] == FAILED, "metric_value"]
     tokens = df.loc[df["metric_name"] == TOKENS, "metric_value"].sum()
     gen = df.loc[df["metric_name"] == GEN_TPS, "metric_value"]
-    span = float(df["timestamp"].max() - df["timestamp"].min() + 1) if len(df) else float("nan")
+    span = float(df["timestamp"].max() - df["timestamp"].min() + 1)
     return {
         "requests": len(dur),
-        "error_rate": float(failed.mean()) if len(failed) else float("nan"),
+        "error_rate": float(failed.mean()),
         "p95_ms": _p95(dur),
-        "tokens_per_s": tokens / span if span else float("nan"),
-        "gen_tokens_per_s_per_request": float(gen.mean()) if len(gen) else float("nan"),
+        "tokens_per_s": tokens / span,
+        "gen_tokens_per_s_per_request": float(gen.mean()),
     }
