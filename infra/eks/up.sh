@@ -7,7 +7,6 @@ set -euo pipefail
 # shellcheck source=infra/eks/common.sh
 source "$(dirname "$0")/common.sh"
 cd "$ROOT"
-mkdir -p "$STATE_DIR"
 
 start_watchdog() {
   local pid

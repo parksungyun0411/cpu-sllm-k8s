@@ -68,7 +68,7 @@ fi
 
 # 클러스터가 없어졌으니 켜짐 감시와 로컬 접속 정보를 정리한다.
 pid="$(cat "$STATE_DIR/watchdog.pid" 2>/dev/null || true)"
-if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+kill "$pid" 2>/dev/null || true
 rm -f "$EKS_KUBECONFIG" "$STATE_DIR/watchdog.pid"
 # 남은 자원 확인이 eks-up이 적어 둔 VPC_ID를 쓴다. VPC_ID만 남기고, 확인을 통과한 뒤에 상태 파일을 지운다.
 if [[ -f "$STATE_FILE" ]]; then

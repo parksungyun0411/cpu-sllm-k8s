@@ -91,8 +91,7 @@ account_id() {
 # 파일 안의 계정 ID를 <account-id>로 바꾼다. ECR 주소가 실행 조건에 찍히기 때문이다.
 mask_account_id() {
   local id="$1" f tmp
-  shift
-  for f in "$@"; do
+  for f in "${@:2}"; do
     [[ -f "$f" ]] || continue
     tmp="$(mktemp)"
     sed "s/${id}/<account-id>/g" "$f" > "$tmp"

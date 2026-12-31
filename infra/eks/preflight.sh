@@ -87,7 +87,7 @@ else
   # 같은 한도를 쓰는 표준 계열(A·C·D·H·I·M·R·T·Z) 인스턴스의 vCPU를 인스턴스 타입 기본값으로 더한다.
   used=0
   while read -r n t; do
-    [[ -n "${t:-}" && "$t" =~ ^[acdhimrtz] ]] || continue
+    [[ "$t" =~ ^[acdhimrtz] ]] || continue
     v="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$t" --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text)"
     used=$(( used + n * v ))
   done < <(awk -F'\t' -v own="$CLUSTER" 'NF && $2 != own {print $1}' <<<"$instances" | sort | uniq -c)
