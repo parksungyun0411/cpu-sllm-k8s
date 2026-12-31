@@ -694,6 +694,7 @@ def measured(run_script, repo, state):
     experiment = """echo "- 이미지: $IMAGE_REPO:$IMAGE_TAG" > "results/$RUN_ID/conditions.md"
 echo "$(basename "$0") $PROM_URL $NAMESPACE $KUBECONFIG [$EXTRA_VALUES]" >> "$STUB_LOG"
 echo "$(basename "$0") ${QOS:-} ${THREADS:-}/${LIMITS:-} ${STEPS:-}"
+exit "${EXPERIMENT_EXIT:-0}"
 """
     for name, body in {
         "run_grid.sh": experiment,
@@ -764,6 +765,14 @@ def test_measure_stops_when_a_check_fails(measured, env, message):
     assert done.returncode != 0
     assert message in done.stderr
     assert "측정 끝" not in done.stdout
+
+
+def test_measure_stops_when_an_experiment_fails(measured):
+    """실험의 출력은 tee로 넘어간다. 실험이 실패했는데 그때까지의 값으로 리포트를 쓰면 안 된다."""
+    done, calls, report = measured(EXPERIMENTS="hpa hpa-steps20", EXPERIMENT_EXIT="3")
+    assert done.returncode == 3, done.stderr
+    assert calls.count("run_hpa.sh") == 1
+    assert "sllmbench-report" not in calls and report == ""
 
 
 @pytest.mark.parametrize("recorded", ["IMAGE_REPO=x\n", "IMAGE_TAG=x\n"])
